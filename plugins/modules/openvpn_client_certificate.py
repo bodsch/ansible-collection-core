@@ -54,6 +54,7 @@ requirements:
 
 attributes:
   check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
     support: none
 
 notes:
@@ -70,97 +71,17 @@ options:
       - List of OpenVPN client definitions.
       - Each client entry controls whether a certificate should be present or
         absent.
-    required: true
+      - The module reads two keys of each entry. C(name) (required) is the
+        EasyRSA certificate common name. C(state) is C(present) (default,
+        create the certificate) or C(absent) (revoke it).
+      - All other keys are ignored, so the client definitions of the
+        C(bodsch.core.openvpn) role (C(roadrunner), C(static_ip), C(tls_auth), ...)
+        can be passed unchanged.
+      - An entry without C(name) or with another C(state) is reported as failed
+        in RV(state); the other entries are still processed.
     type: list
     elements: dict
-    suboptions:
-      name:
-        description:
-          - Name of the OpenVPN client.
-          - This value is used as the EasyRSA certificate common name.
-        required: true
-        type: str
-      state:
-        description:
-          - Desired state of the client certificate.
-        required: false
-        default: present
-        choices:
-          - present
-          - absent
-        type: str
-      roadrunner:
-        description:
-          - Optional role-specific flag.
-          - The module does not interpret this value directly.
-        required: false
-        type: bool
-      static_ip:
-        description:
-          - Optional static IP address for the client.
-          - The module does not interpret this value directly.
-        required: false
-        type: str
-      remote:
-        description:
-          - Optional remote hostname or address for the client.
-          - The module does not interpret this value directly.
-        required: false
-        type: str
-      port:
-        description:
-          - Optional OpenVPN port for the client.
-          - The module does not interpret this value directly.
-        required: false
-        type: int
-      proto:
-        description:
-          - Optional OpenVPN protocol for the client.
-          - The module does not interpret this value directly.
-        required: false
-        type: str
-      device:
-        description:
-          - Optional OpenVPN device name.
-          - The module does not interpret this value directly.
-        required: false
-        type: str
-      ping:
-        description:
-          - Optional ping interval.
-          - The module does not interpret this value directly.
-        required: false
-        type: int
-      ping_restart:
-        description:
-          - Optional ping restart interval.
-          - The module does not interpret this value directly.
-        required: false
-        type: int
-      cert:
-        description:
-          - Optional certificate filename hint.
-          - The module does not interpret this value directly.
-        required: false
-        type: str
-      key:
-        description:
-          - Optional private key filename hint.
-          - The module does not interpret this value directly.
-        required: false
-        type: str
-      tls_auth:
-        description:
-          - Optional TLS authentication settings.
-          - The module does not interpret this value directly.
-        required: false
-        type: dict
-        suboptions:
-          enabled:
-            description:
-              - Whether TLS authentication is enabled.
-            required: false
-            type: bool
+    required: true
 
   force:
     description:
@@ -783,7 +704,7 @@ def main() -> None:
     aggregated result.
     """
     args = dict(
-        clients=dict(required=True, type="list"),
+        clients=dict(required=True, type="list", elements="dict"),
         force=dict(required=False, default=False, type="bool"),
         working_dir=dict(required=False, type="str"),
     )

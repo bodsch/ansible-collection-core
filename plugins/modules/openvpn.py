@@ -410,8 +410,8 @@ def main():
         username=dict(required=False, type="str"),
         easyrsa_directory=dict(required=False, type="str"),
         destination_directory=dict(required=False, type="str"),
-        chdir=dict(required=False),
-        creates=dict(required=False),
+        chdir=dict(required=False, type="path"),
+        creates=dict(required=False, type="path"),
     )
     module = AnsibleModule(
         argument_spec=args,

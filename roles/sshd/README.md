@@ -1,7 +1,37 @@
+# Ansible Role: `bodsch.core.sshd`
 
-# Ansible Role:  `bodsch.core.sshd`
+Installs and configures the OpenSSH server (`/etc/ssh/sshd_config`) and the system-wide
+client configuration (`/etc/ssh/ssh_config`).
 
-## usage
+## Role Variables
+
+```yaml
+sshd_config: {}
+ssh_config: {}
+```
+
+### `sshd_config`
+
+Merged recursively into the role defaults (`sshd_defaults_config` in `vars/main.yml`); set only
+the keys you want to change.
+
+Keys are written in snake_case and translated to the sshd keywords (`permit_root_login` →
+`PermitRootLogin`, also inside `match_users`); keys that are already sshd keywords are written as
+they are. Empty values (`""`, `[]`) are not written, so the sshd default applies.
+
+- `subsystem` goes to `/etc/ssh/sshd_config.d/subsystem.conf`.
+- `match_users` goes to `/etc/ssh/sshd_config.d/match_users.conf`, one `Match User` block per entry.
+
+### `ssh_config`
+
+A list of `Host` blocks for `/etc/ssh/ssh_config`. Entries are merged with the role defaults
+(`ssh_defaults_config`) by `host`: an entry with the same `host` replaces the default one.
+
+### All keys
+
+The following block lists every key with an example value. The role defaults in `vars/main.yml`
+are the same, except `authorized_keys_file` (default: `.ssh/authorized_keys`) and `match_users`
+(default: `[]`).
 
 ```yaml
 sshd_config:
@@ -27,7 +57,7 @@ sshd_config:
 
   # Expect .ssh/authorized_keys2 to be disregarded by default in future.
   authorized_keys_file:
-    - "/etc/ssh/authorized_keys/%u"  
+    - "/etc/ssh/authorized_keys/%u"
     - .ssh/authorized_keys
 
   authorized_principals_file: ""                    # false
@@ -174,13 +204,46 @@ ssh_config:
     # VisualHostKey: false
     # ProxyCommand: ssh -q -W %h:%p gateway.example.com
     # RekeyLimit: 1G 1h
-    # UserKnownHostsFile: ~/.ssh/known_hosts.d/%k  
+    # UserKnownHostsFile: ~/.ssh/known_hosts.d/%k
     SendEnv:
       - "LANG LC_*"
     hash_known_hosts: false
 ```
 
----
+
+## Example Playbook
+
+```yaml
+- hosts: all
+  become: true
+  roles:
+    - role: bodsch.core.sshd
+```
+
+```yaml
+sshd_config:
+  password_authentication: false
+  match_users:
+    - username: backup
+      options:
+        x11_forwarding: false
+        ForceCommand:
+          - internal-sftp
+```
+
+## Behaviour / Notes
+
+- Installs the OpenSSH server and creates host keys (`ssh-keygen -A`) when none exist.
+- `sshd_config` and the files in `sshd_config.d` are checked with `sshd -t` before they are
+  written; previous versions are kept as backups. A change restarts sshd.
+- In check mode the role does nothing (all tasks are skipped).
+- **Do not lock yourself out**: before disabling `password_authentication`, changing `port` or
+  `permit_root_login`, make sure the account Ansible uses can still log in with the new settings.
+
+## Links
+
+- [sshd_config(5)](https://man.openbsd.org/sshd_config)
+- [ssh_config(5)](https://man.openbsd.org/ssh_config)
 
 ## Author and License
 

@@ -34,8 +34,18 @@ options:
       - The status of a package.
       - Defines whether the version of an already installed (C(installed)) package or the
         version of a package available for installation (C(available)) is output.
+    type: str
     default: available
-    required: true
+    choices:
+      - installed
+      - available
+  package_version:
+    description:
+      - Has no effect and will be removed in version 3.0.0 of bodsch.core.
+      - Passing it causes a deprecation warning.
+    type: str
+    default: ""
+    required: false
   repository:
     description:
       - Name of the repository in which the search is being conducted.
@@ -80,23 +90,44 @@ EXAMPLES = r"""
 """
 
 RETURN = r"""
-full_version:
+available:
     description:
-        - Version String
-    type: string
-platform_version:
+        - Version of the package, installed or available depending on O(state).
+        - The key is called C(available) for both states.
+    type: dict
+    returned: success
+    contains:
+        full_version:
+            description:
+                - Version String
+            type: str
+            sample: "8.2.7"
+        platform_version:
+            description:
+                - Version String with major and minor Part (e.g. 8.1)
+            type: str
+            sample: "8.2"
+        major_version:
+            description:
+                - major Version (e.g. 8)
+            type: str
+            sample: "8"
+        version_string_compressed:
+            description:
+                - Compressed variant of (C(full_version)) (e.g. 827).
+                - Only needed for RedHat-based distributions.
+            type: str
+            sample: "827"
+available_versions:
     description:
-        - Version String with major and minor Part (e.g. 8.1)
-    type: string
-major_version:
+        - Partial search result when no version could be determined.
+    type: str
+    returned: failure
+msg:
     description:
-        - major Version (e.g. 8)
-    type: string
-version_string_compressed:
-    description:
-        - Compressed variant of (C(platform_version)) (e.g. 81).
-        - Only needed for RedHat-based distributions.
-    type: string
+        - Status or error message.
+    type: str
+    returned: always
 """
 
 # ---------------------------------------------------------------------------------------
@@ -381,7 +412,12 @@ def main():
             default="available",
         ),
         package_name=dict(required=True, type="str"),
-        package_version=dict(required=False, default=""),
+        package_version=dict(
+            required=False,
+            default="",
+            removed_in_version="3.0.0",
+            removed_from_collection="bodsch.core",
+        ),
         repository=dict(required=False, default=""),
     )
 

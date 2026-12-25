@@ -1,14 +1,12 @@
-
-# Ansible Role:  `bodsch.core.syslog_ng`
-
+# Ansible Role: `bodsch.core.syslog_ng`
 
 Installs and configures a classic syslog-ng service for processing log files away from journald.
 
 This again allows a simple, central logging service to be run on the user's own network.
 
-**This role disables journald and takes over its function!**
+**This role reconfigures journald and lets syslog-ng do the logging** (see `syslog_journald`).
 
-## usage
+## Role Variables
 
 ```yaml
 syslog_options: {}
@@ -23,7 +21,7 @@ syslog_sources:
 syslog_message_templates: {}
 
 syslog_journald:
-  wipe_persistent: true
+  wipe_persistent: false
   config:
     Storage: volatile
     ForwardToSyslog: 'yes'
@@ -31,7 +29,13 @@ syslog_journald:
 syslog_hardened: false
 
 syslog_systemd_template: default
+
+syslog_includes: []
 ```
+
+`syslog_options`, `syslog_sources`, `syslog_message_templates` and `syslog_logs` are merged
+recursively into the role defaults in [vars/main.yml](./vars/main.yml) (`syslog_defaults_*`).
+For `syslog_sources` a key you set replaces the whole list of that key.
 
 ### `syslog_options`
 
@@ -63,27 +67,36 @@ syslog_options:
     syslog-stats: ""                # true
 ```
 
+`stats_freq` is moved into `stats.freq` for syslog-ng 4.1 and later, and `stats` is dropped for
+older versions (filter `bodsch.core.verify_syslog_options`).
+
 ### `syslog_logs`
 
 Additional log destinations to be merged with the [default](./vars/main.yml) (`syslog_defaults_logs`) ones.
 
-`syslog_logs`
-
 A list of hashes, a trio of file destination, filter, log.
 A simplified configuration that should be sufficient for most cases.
+Each key `<key>` creates `destination d_<key>`, `filter f_<key>` and a `log` block.
 
 | parameter           | required | default           | description                                      |
 | :----               | :----    | :----             | :-----                                           |
-| `source`            | `false`  | `src`             | source of logging messages - 'src', or 'kernsrc' |
-| `destination.file`  | `false`  | `${key}.log`      | log file relative to `/var/log`. (The basic directory is created automatically.) |
+| `source`            | `false`  | `src`             | source of logging messages - 'src', or 'kernsrc' (or one of `syslog_sources`) |
+| `destination.file`  | `false`  | `-`               | log file relative to `/var/log`. (The basic directory is created automatically.) |
 | `destination.udp`   | `false`  | `-`               | `udp` log Destination to an remote syslog server. |
 | `destination.tcp`   | `false`  | `-`               | `tcp` log Destination to an remote syslog server. |
-| `filter.name`       | `false`  | `${key}`          | An (optional) name of the filter. If it is not specified, the `${key}` is used as name. |
-| `filter.filter`     | `false`  | `program(${key})` | The syslog filter. This can be a simple string or a list of strings.<br>The list is connected with an `and`.  |
-| `final`             | `false`  | `false`           | whether set a final flag                         |
+| `destination.network` / `destination.syslog` | `false` | `-` | `network()` or `syslog()` destination, like `udp` / `tcp`. |
+| `file_name`         | `false`  | `-`               | Older form of `destination.file`, still supported. |
+| `filter.filter`     | `false`  | `-`               | The syslog filter. This can be a simple string or a list of strings.<br>The list is connected with an `and`. Without it the log has no filter. |
+| `final`             | `false`  | `-`               | Set `flags(final)`. Any value, also `false`, sets the flag: leave the key out if you do not want it. |
+| `flags`             | `false`  | `-`               | Log flags as a string or a list; replaces `final`. |
+| `use_template`      | `false`  | `true`            | Use a message template for file destinations. |
+| `template`          | `false`  | `tmpl`            | Name of the message template (see `syslog_message_templates`). |
 
 > **Only one log destination may be defined!**
 > **So either `file`, or `udp` / `tcp`!**
+
+An entry needs a destination (`destination.file`, `file_name` or a network destination); there is
+no default file name. `filter.name` is not used: the filter is always called `f_<key>`.
 
 #### Example
 
@@ -157,7 +170,7 @@ syslog_sources:
       tcp:
         ip: 0.0.0.0
         port: 5140
-      udp: 
+      udp:
         ip: 0.0.0.0
         port: 5140
 ```
@@ -198,7 +211,48 @@ syslog_logs:
       file: "remote/${FULLHOST}.log"
 ```
 
----
+### `syslog_journald`
+
+On systemd hosts `/etc/systemd/journald.conf` gets a `[Journal]` section with the keys of `config`
+(default: volatile storage and forwarding to syslog), and journald is restarted.
+With `wipe_persistent: true` the directory `/var/log/journal` is **deleted**.
+
+### `syslog_hardened`
+
+Adds filters, destinations and logs for grsecurity and PaX kernel messages (`grsec.log`, `pax.log`).
+
+### `syslog_systemd_template`
+
+On systems whose syslog-ng unit is a template unit (`syslog-ng@.service`), the instance
+`syslog-ng@<syslog_systemd_template>` is used when `/etc/default/syslog-ng@<syslog_systemd_template>` exists.
+
+### `syslog_includes`
+
+Additional files added with `@include` at the end of `syslog-ng.conf`.
+
+## Example Playbook
+
+```yaml
+- hosts: all
+  become: true
+  roles:
+    - role: bodsch.core.syslog_ng
+```
+
+## Behaviour / Notes
+
+- Writes `/etc/syslog-ng/syslog-ng.conf` (with a backup) and `sources.conf`, `destinations.conf`,
+  `filters.conf`, `logs.conf` in `/etc/syslog-ng/conf.d`, creates the log directories and starts the service.
+- After a change the configuration is checked with `syslog-ng --syntax-only`; a running service is
+  reloaded, a stopped one restarted.
+- In check mode the role does nothing (all tasks are skipped).
+- With volatile journald storage the journal is lost on reboot; syslog-ng must be running and
+  configured, or log messages are lost.
+
+## Links
+
+- [syslog-ng documentation](https://syslog-ng.github.io/)
+- [journald.conf(5)](https://man7.org/linux/man-pages/man5/journald.conf.5.html)
 
 ## Author and License
 

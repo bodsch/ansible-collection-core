@@ -410,7 +410,7 @@ def main():
     args = dict(
         state=dict(default="status", choices=["status", "renew"]),
         pki_dir=dict(required=False, type="str", default="/etc/easy-rsa/pki"),
-        working_dir=dict(required=False),
+        working_dir=dict(required=False, type="path"),
         list_revoked_certificates=dict(required=False, type="bool", default=False),
         warn_for_expire=dict(required=False, type="bool", default=True),
         expire_in_days=dict(required=False, type="int", default=10),

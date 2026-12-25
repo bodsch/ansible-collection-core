@@ -183,7 +183,7 @@ EXAMPLES = r"""
 
 - name: Remove managed files and bashrc blocks
   become: true
-  bash_aliases:
+  bodsch.core.bash_aliases:
     state: absent
     users:
       - name: alice
@@ -881,7 +881,40 @@ class BashAliasManager:
 def main() -> None:
     """Ansible module entrypoint."""
     argument_spec = dict(
-        users=dict(type="list", elements="dict", required=True),
+        users=dict(
+            type="list",
+            elements="dict",
+            required=True,
+            options=dict(
+                name=dict(type="str", required=True),
+                aliases=dict(
+                    type="list",
+                    elements="dict",
+                    required=False,
+                    default=[],
+                    options=dict(
+                        alias=dict(type="str", required=True),
+                        command=dict(type="str", required=True),
+                        comment=dict(type="str", required=False),
+                    ),
+                ),
+                functions=dict(
+                    type="list",
+                    elements="dict",
+                    required=False,
+                    default=[],
+                    options=dict(
+                        name=dict(type="str", required=True),
+                        content=dict(type="str", required=True),
+                        comment=dict(type="str", required=False),
+                    ),
+                ),
+                aliases_filename=dict(type="str", required=False, default=".bash_aliases"),
+                functions_filename=dict(type="str", required=False, default=".bash_functions"),
+                bashrc_filename=dict(type="str", required=False, default=".bashrc"),
+                manage_bashrc=dict(type="bool", required=False, default=True),
+            ),
+        ),
         common_aliases=dict(type="list", elements="dict", required=False, default=[]),
         common_functions=dict(type="list", elements="dict", required=False, default=[]),
         state=dict(

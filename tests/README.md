@@ -17,6 +17,26 @@ Collection-wide checks (each plugin is one parametrized test case):
 | `plugins/test_python_compat.py` | Syntax and stdlib usage work on the oldest supported Python (3.10: Debian 12 / Ubuntu 22.04 on the managed node, ansible-core >= 2.17 on the controller). |
 | `plugins/filter/test_filter_loading.py` | Filter files load, export callables, no filter name is defined twice; `plugins/filter/<name>.yml` docs parse and name an existing filter. Empty doc stubs are skipped. |
 | `plugins/lookup/test_lookup_loading.py` | Lookups provide a `LookupModule` and a DOCUMENTATION with the right name. |
+| `plugins/test_shebangs.py` | Modules have no shebang or exactly `#!/usr/bin/python` (only that one honours `ansible_python_interpreter`); all other plugins have none. No plugin file is executable. |
+| `plugins/test_version_added.py` | `version_added` of every plugin, option and suboption is a major or minor release (`X.Y.0`), as sanity requires. |
+| `plugins/modules/test_argspec_validation.py` | What the argument specs accept, convert, reject or warn about, run through ansible-core's own `ArgumentSpecValidator` (bash_aliases `users`, sync_directory `arguments`, openvpn_client_certificate `clients`, path options, syslog_cmd `parameters`, the deprecated package_version option). |
+
+For action plugins, the documentation lives in a doc-only file `plugins/modules/<name>.py`
+(for example `deploy_and_activate`). `test_docs_contract.py` compares its options with the
+arguments the action plugin reads (`args.get("x")` / `args["x"]`).
+
+Tests for single plugins:
+
+| File | Checks |
+|---|---|
+| `plugins/modules/test_pip_requirements.py` | `pip_requirements`: file format, idempotency, restore of a deleted file, file modes (new 0644, existing kept), atomic write on failure, `state=absent` (with and without `requirements`), works without jinja2. |
+| `plugins/modules/test_sync_directory.py` | `sync_directory` fails with an install hint when `dirsync` is missing. |
+| `plugins/modules/test_openvpn_crl.py` | `openvpn_crl`: `state=status` needs `cryptography` and says so; `renew` works without it. |
+| `plugins/module_utils/test_atomic_file.py` | `AtomicFileWriter` (also used by bodsch.systemd): staging in the destination directory, modes, symlinks, umask, cleanup after exceptions, fsync and replace failures. |
+| `plugins/module_utils/test_crypto_utils.py` | `crypto_utils`: imports and time helpers without `cryptography`, clear errors when parsing needs it, CRL and certificate info, no deprecated time API, public key fingerprints. |
+| `plugins/module_utils/test_dns_lookup.py` | `dns_lookup`: IPv4/IPv6 results, NXDOMAIN and other DNS errors as error results, explicit and system resolvers, behaviour without `dnspython`. Only the resolver transport is faked, with dnspython's own exceptions. |
+| `plugins/module_utils/test_template.py` | `template`: imports without jinja2, clear error and no file written without it, rendering with it. |
+| `plugins/filter/test_dns.py` | `dns_lookup` filter: `AnsibleFilterError` naming the filter (missing `dnspython`, invalid input), system resolvers by default, timeout strings. |
 
 Only plugin files committed to git are tested (`git ls-files`), so a local run sees
 the same files as CI; uncommitted work in progress is left out. Files ending in
@@ -24,7 +44,8 @@ the same files as CI; uncommitted work in progress is left out. Files ending in
 Outside a git checkout every file counts.
 
 `tests/unit/helpers.py` holds the shared pieces: argument_spec capture, doc parsing,
-`blocked_imports()` and a `FakeModule` for testing a module's `run()` without Ansible.
+`blocked_imports()`, `action_doc_module()` / `action_arguments()` for action plugins and a
+`FakeModule` for testing a module's `run()` without Ansible.
 
 ### Known issues
 
@@ -33,10 +54,20 @@ each test file and marked `xfail(strict=True)`. When a plugin gets fixed, its te
 passes unexpectedly and **fails** the run: remove the entry then. Do not add entries
 for new code: fix the code.
 
+Currently listed: `plugins/lookup/file_glob.py` (its DOCUMENTATION is named `fileglob`)
+in `test_lookup_loading.py`.
+
 ### CI
 
-`.github/workflows/plugins.yml` runs sanity (`plugins/`, `tests/unit/`) and the unit tests
-with ansible-core 2.17 (Python 3.10), 2.18 (Python 3.11) and the latest release.
+`.github/workflows/plugins.yml`:
+
+| Job | ansible-core / Python | What |
+|---|---|---|
+| sanity | 2.17 / 3.10, 2.18 / 3.11, latest / 3.13 | `ansible-test sanity` on `plugins/` and `tests/unit/` |
+| units | 2.17 / 3.10, 2.18 / 3.11, latest / 3.12 and 3.13 | `ansible-test units` (with `dnspython` installed; jinja2 and cryptography come with ansible-core) |
+
+2.17 with Python 3.10 is the oldest supported combination (Ubuntu 22.04, `requires_ansible: '>=2.17'`),
+3.11 is the Python of Debian 12. The roles have their own workflows (molecule).
 
 The sanity job runs with `continue-on-error: true` until the existing findings are fixed;
 it shows the results but does not fail the workflow. The unit tests do.
@@ -73,3 +104,13 @@ not to this collection:
 - `validate-modules:import-before-documentation`: a style rule of ansible/ansible.
 
 Every other sanity finding is a defect to fix, not to ignore.
+
+## Manual tests
+
+`tests/test_lookup.yml` is a playbook for the `bodsch.core.rbw` lookup. It needs a working
+`rbw` (Bitwarden / Vaultwarden) login on the controller and the entry IDs of your own vault, so
+it does not run in CI:
+
+```sh
+ansible-playbook tests/test_lookup.yml
+```

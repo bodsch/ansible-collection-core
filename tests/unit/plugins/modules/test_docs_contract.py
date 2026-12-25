@@ -20,6 +20,8 @@ import pytest
 from ansible.module_utils.parsing.convert_bool import boolean
 
 from ansible_collections.bodsch.core.tests.unit.helpers import (
+    action_arguments,
+    action_doc_module,
     capture_module_kwargs,
     doc_strings,
     doc_yaml,
@@ -29,22 +31,7 @@ from ansible_collections.bodsch.core.tests.unit.helpers import (
 MODULES = module_names()
 
 # (test, module) -> reason. Keep this list short; fix the module instead of adding to it.
-KNOWN_ISSUES = {
-    ("blocks", "deploy_and_activate_remote"): "no DOCUMENTATION/EXAMPLES/RETURN",
-    ("argspec", "bash_aliases"): "users suboptions documented, argspec has no options for them",
-    ("argspec", "deploy_and_activate_remote"): "no DOCUMENTATION",
-    ("argspec", "find_files"): "get_checksum default: spec false, doc true",
-    ("argspec", "openvpn"): "chdir/creates: spec str, doc path",
-    ("argspec", "openvpn_client_certificate"): "clients: no elements, suboptions not in argspec",
-    ("argspec", "openvpn_crl"): "working_dir: spec str, doc path",
-    ("argspec", "openvpn_ovpn"): "chdir/creates: spec str, doc path",
-    ("argspec", "package_version"): "package_version undocumented; state required/choices drift",
-    ("argspec", "sync_directory"): "arguments suboptions not in argspec; paths are str; pattern lists without elements",
-    ("argspec", "syslog_cmd"): "parameters: list without elements",
-    ("examples", "account_defaults"): "short module name in EXAMPLES",
-    ("examples", "bash_aliases"): "short module name in EXAMPLES",
-    ("examples", "deploy_and_activate_remote"): "no EXAMPLES",
-}
+KNOWN_ISSUES: dict = {}
 
 
 def _params(test):
@@ -132,15 +119,25 @@ def test_doc_blocks_present_and_parse(name):
 
 @pytest.mark.parametrize("name", _params("argspec"))
 def test_options_match_argument_spec(name):
-    spec = capture_module_kwargs(name).get("argument_spec", {})
     doc = doc_yaml(_relpath(name))["DOCUMENTATION"] or {}
+    if action_doc_module(name):
+        # documentation of an action plugin: compare the option names with the
+        # arguments the action plugin reads (it has no argument_spec to compare types)
+        documented, read = set(doc.get("options") or {}), action_arguments(name)
+        assert documented == read, (
+            f"documented but not read: {sorted(documented - read)}; read but not documented: {sorted(read - documented)}")
+        return
+    spec = capture_module_kwargs(name).get("argument_spec", {})
     problems = _compare_options(doc.get("options"), spec, "")
     assert not problems, "\n".join(problems)
 
 
 @pytest.mark.parametrize("name", _params("examples"))
 def test_examples_use_fqcn_and_known_options(name):
-    spec = capture_module_kwargs(name).get("argument_spec", {})
+    if action_doc_module(name):
+        spec = (doc_yaml(_relpath(name))["DOCUMENTATION"] or {}).get("options") or {}
+    else:
+        spec = capture_module_kwargs(name).get("argument_spec", {})
     known = set(spec)
     for opt in spec.values():
         known.update((opt or {}).get("aliases") or [])

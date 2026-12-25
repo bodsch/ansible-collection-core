@@ -86,6 +86,32 @@ def module_names():
     return [os.path.splitext(os.path.basename(p))[0] for p in python_files("modules")]
 
 
+def action_doc_module(module_name):
+    """True if plugins/modules/<name>.py only documents the action plugin of the same name.
+
+    Such a file has DOCUMENTATION but no main(); the options are read by the action plugin.
+    """
+    if not os.path.isfile(os.path.join(PLUGINS, "action", f"{module_name}.py")):
+        return False
+    tree = ast.parse(read_source(f"plugins/modules/{module_name}.py"))
+    return not any(isinstance(n, ast.FunctionDef) and n.name == "main" for n in tree.body)
+
+
+def action_arguments(action_name):
+    """Names of the task arguments plugins/action/<name>.py reads: args.get("x") and args["x"]."""
+    tree = ast.parse(read_source(f"plugins/action/{action_name}.py"))
+    names = set()
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get"
+                and isinstance(node.func.value, ast.Name) and node.func.value.id == "args"
+                and node.args and isinstance(node.args[0], ast.Constant)):
+            names.add(node.args[0].value)
+        elif (isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id == "args"
+                and isinstance(node.slice, ast.Constant)):
+            names.add(node.slice.value)
+    return names
+
+
 def import_name(relpath):
     """plugins/modules/foo.py -> ansible_collections.bodsch.core.plugins.modules.foo"""
     stem = os.path.splitext(relpath)[0]

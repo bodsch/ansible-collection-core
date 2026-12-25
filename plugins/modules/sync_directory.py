@@ -83,16 +83,19 @@ options:
           - Allow dirsync to create missing directories in the destination.
         type: bool
         required: false
+        default: false
       verbose:
         description:
           - Enable verbose dirsync logging.
         type: bool
         required: false
+        default: false
       purge:
         description:
           - Remove files from the destination that no longer exist in the source.
         type: bool
         required: false
+        default: false
 
   include_pattern:
     description:
@@ -459,11 +462,19 @@ def main() -> None:
     to Ansible.
     """
     args = dict(
-        source_directory=dict(required=True, type="str"),
-        destination_directory=dict(required=True, type="str"),
-        arguments=dict(required=False, type="dict"),
-        include_pattern=dict(required=False, type="list"),
-        exclude_pattern=dict(required=False, type="list"),
+        source_directory=dict(required=True, type="path"),
+        destination_directory=dict(required=True, type="path"),
+        arguments=dict(
+            required=False,
+            type="dict",
+            options=dict(
+                create=dict(type="bool", default=False),
+                purge=dict(type="bool", default=False),
+                verbose=dict(type="bool", default=False),
+            ),
+        ),
+        include_pattern=dict(required=False, type="list", elements="str"),
+        exclude_pattern=dict(required=False, type="list", elements="str"),
     )
 
     module = AnsibleModule(

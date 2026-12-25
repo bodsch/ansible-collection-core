@@ -67,20 +67,20 @@ notes:
 
 EXAMPLES = r"""
 - name: Resolve account data from explicit user
-  account_defaults:
+  bodsch.core.account_defaults:
     user: "www-data"
 
 - name: Resolve account data from fallback user
-  account_defaults:
+  bodsch.core.account_defaults:
     default_user: "nginx"
 
 - name: Use explicit group and skip primary group detection
-  account_defaults:
+  bodsch.core.account_defaults:
     user: "php-fpm"
     group: "web"
 
 - name: Do not fail on missing user
-  account_defaults:
+  bodsch.core.account_defaults:
     user: "unknown-user"
     fail_on_missing_user: false
   register: account_result

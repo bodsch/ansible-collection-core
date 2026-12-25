@@ -3,29 +3,42 @@
 Documentation for the collection.
 
 This collection aims to offer an set of ansible modules or helper functions.
+It also ships the roles listed below, which use them.
 
-## supported Operating systems
+## Supported platforms
 
 Tested on
 
 * ArchLinux
 * Debian based
-    - Debian 11 / 12 / 13
+    - Debian 12 / 13
     - Ubuntu 22.04 / 24.04
 
 > **RedHat-based systems are no longer officially supported! May work, but does not have to.**
 
+Modules and module utils need Python 3.10 or newer on the managed node.
 
 ## Requirements & Dependencies
 
-- `dnspython`
-- `dirsync`
-- `netaddr`
+- `ansible-core` 2.17 or newer.
+- Collections (installed with this collection by `ansible-galaxy`):
+  `ansible.utils`, `ansible.posix`, `community.general` (>= 10.5).
+
+Python libraries are **not** installed by `ansible-galaxy`. Only the features
+listed here need them:
+
+| Library | Where | Needed by |
+|:--------|:------|:----------|
+| `dnspython` | controller | filter `bodsch.core.dns_lookup` |
+| `dirsync` | managed node | module `bodsch.core.sync_directory` |
+| `cryptography` | managed node | module `bodsch.core.openvpn_crl` with `state: status` |
+| `jinja2` | managed node | module `bodsch.core.openvpn` with `state: create_user`, module `bodsch.core.openvpn_ovpn` with `state: present` |
+| `python3-apt` | managed node | module `bodsch.core.package_version` on Debian based systems |
+| `passlib`, `bcrypt` | managed node | module util `passlib_bcrypt5_compat` (only for code that imports it) |
 
 ```bash
+# controller
 pip install dnspython
-pip install dirsync
-pip install netaddr
 ```
 
 ## Included content
@@ -47,7 +60,6 @@ pip install netaddr
 
 [pacman]: https://github.com/bodsch/ansible-collection-core/actions/workflows/pacman.yml
 [fail2ban]: https://github.com/bodsch/ansible-collection-core/actions/workflows/fail2ban.yml
-[snakeoil]: https://github.com/bodsch/ansible-collection-core/actions/workflows/snakeoil.yml
 [syslog_ng]: https://github.com/bodsch/ansible-collection-core/actions/workflows/syslog_ng.yml
 [logrotate]: https://github.com/bodsch/ansible-collection-core/actions/workflows/logrotate.yml
 [mount]: https://github.com/bodsch/ansible-collection-core/actions/workflows/mount.yml
@@ -67,30 +79,94 @@ pip install netaddr
 | [bodsch.core.remove_ansible_backups](./plugins/modules/remove_ansible_backups.py)   | Remove older backup files created by ansible |
 | [bodsch.core.package_version](./plugins/modules/package_version.py)                 | Attempts to determine the version of a package to be installed or already installed. |
 | [bodsch.core.sync_directory](./plugins/modules/sync_directory.py)                   | Syncronises directories similar to rsync |
-| [bodsch.core.easyrsa](.plugins/modules/easyrsa.py)                                  | Manage a Public Key Infrastructure (PKI) using EasyRSA. |
-| [bodsch.core.openvpn_client_certificate](.plugins/modules/openvpn_client_certificate.py) | Manage OpenVPN client certificates using EasyRSA. |
-| [bodsch.core.openvpn_crl](.plugins/modules/openvpn_crl.py)                          |  |
-| [bodsch.core.openvpn_ovpn](.plugins/modules/openvpn_ovpn.py)                        |  |
-| [bodsch.core.openvpn](.plugins/modules/openvpn.py)                                  |  |
-| [bodsch.core.openvpn_version](.plugins/modules/openvpn_version.py)                  |  |
-| [bodsch.core.pip_requirements](.plugins/modules/pip_requirements.py)                | This modules creates an requirement file to install python modules via pip. |
-| [bodsch.core.syslog_cmd](.plugins/modules/syslog_cmd.py)                            | Run syslog-ng with arbitrary command-line parameters |
-| [bodsch.core.apt_sources](.plugins/modules/apt_sources.py)                          | Manage APT deb822 (.sources) repositories with repo-specific keyrings. |
-| [bodsch.core.deploy_and_activate](./plugins/modules/deploy_and_activate.py)         | Ansible module for deploying versioned binaries and activating them via symlinks. |
-| [bodsch.core.account_defaults](.plugins/modules/account_defaults.py)                | Resolve account defaults and primary group information. |
-| [bodsch.core.bash_aliases](.plugins/modules/bash_aliases.py)                        | Ansible module to manage bash aliases and functions for many users efficiently. |
-| [bodsch.core.find_files](.plugins/modules/find_files.py)                            | Ansible module to collect file status information for multiple paths. |
-| [bodsch.core.directories](.plugins/modules/directories.py)                          | Ansible module to create a tree of directories with per-path ownership and permissions. |
+| [bodsch.core.easyrsa](./plugins/modules/easyrsa.py)                                 | Manage a Public Key Infrastructure (PKI) using EasyRSA. |
+| [bodsch.core.openvpn_client_certificate](./plugins/modules/openvpn_client_certificate.py) | Manage OpenVPN client certificates using EasyRSA. |
+| [bodsch.core.openvpn_crl](./plugins/modules/openvpn_crl.py)                         | Manage and inspect an OpenVPN certificate revocation list. |
+| [bodsch.core.openvpn_ovpn](./plugins/modules/openvpn_ovpn.py)                       | Create or remove an inline OpenVPN client configuration (`.ovpn`) from Easy-RSA client credentials. |
+| [bodsch.core.openvpn](./plugins/modules/openvpn.py)                                 | Generate an OpenVPN tls-auth key or create an Easy-RSA client with an inline `.ovpn` configuration. |
+| [bodsch.core.openvpn_version](./plugins/modules/openvpn_version.py)                 | Read the installed OpenVPN version. |
+| [bodsch.core.pip_requirements](./plugins/modules/pip_requirements.py)               | This modules creates an requirement file to install python modules via pip. |
+| [bodsch.core.syslog_cmd](./plugins/modules/syslog_cmd.py)                           | Run syslog-ng with arbitrary command-line parameters |
+| [bodsch.core.apt_sources](./plugins/modules/apt_sources.py)                         | Manage APT deb822 (.sources) repositories with repo-specific keyrings. |
+| [bodsch.core.deploy_and_activate](./plugins/action/deploy_and_activate.py)          | Deploy versioned binaries and activate them via symlinks (action plugin, called like a module). |
+| [bodsch.core.deploy_and_activate_remote](./plugins/modules/deploy_and_activate_remote.py) | Remote worker of the `bodsch.core.deploy_and_activate` action plugin; not meant to be called directly. |
+| [bodsch.core.account_defaults](./plugins/modules/account_defaults.py)               | Resolve account defaults and primary group information. |
+| [bodsch.core.bash_aliases](./plugins/modules/bash_aliases.py)                       | Ansible module to manage bash aliases and functions for many users efficiently. |
+| [bodsch.core.find_files](./plugins/modules/find_files.py)                           | Ansible module to collect file status information for multiple paths. |
+| [bodsch.core.directories](./plugins/modules/directories.py)                         | Ansible module to create a tree of directories with per-path ownership and permissions. |
 
 
 ### Module utils
 
+Import them as `ansible_collections.bodsch.core.plugins.module_utils.<name>`.
+Usage examples are in [plugins/README.md](./plugins/README.md).
+
 | Name                      | Description |
 |:--------------------------|:----|
-| [bodsch.core.passlib_bcrypt5_compat](./plugins/module_utils/passlib_bcrypt5_compat.py) | Compatibility helpers for using `passlib` 1.7.4 with `bcrypt` 5.x |
-| [bodsch.core.atomic_file](./plugins/module_utils/atomic_file.py)                       | atomic file replacement. |
+| [atomic_file](./plugins/module_utils/atomic_file.py)                       | atomic file replacement. Keeps the mode of an existing file; new files are created like `open()` (0666 minus umask). |
+| [checksum](./plugins/module_utils/checksum.py)                             | Calculate checksums of data and files and validate them against a stored checksum file. |
+| [crypto_utils](./plugins/module_utils/crypto_utils.py)                     | Certificate and CRL helpers modelled on `community.crypto` (needs `cryptography`). |
+| [deb822_repo](./plugins/module_utils/deb822_repo.py)                       | Manage APT deb822 `.sources` files and their keyrings. |
+| [diff](./plugins/module_utils/diff.py)                                     | Side-by-side diffs of texts and files. |
+| [directory](./plugins/module_utils/directory.py)                           | Create directories and directory trees, read and fix ownership and modes. |
+| [dns_lookup](./plugins/module_utils/dns_lookup.py)                         | Resolve A and AAAA records (needs `dnspython`). |
+| [easyrsa](./plugins/module_utils/easyrsa.py)                               | Wrapper around the `easyrsa` command line tool. |
+| [file](./plugins/module_utils/file.py)                                     | Create links, remove files, change modes. |
+| [lists](./plugins/module_utils/lists.py)                                   | Find values in lists and compare two lists. |
+| [module_results](./plugins/module_utils/module_results.py)                 | Aggregate per-item module results into combined state/changed/failed maps. |
+| [passlib_bcrypt5_compat](./plugins/module_utils/passlib_bcrypt5_compat.py) | Compatibility helpers for using `passlib` 1.7.4 with `bcrypt` 5.x |
+| [validate](./plugins/module_utils/validate.py)                             | Return a value or a default for empty values. |
+| [versioned_deployment](./plugins/module_utils/versioned_deployment.py)     | Deployment engine of `bodsch.core.deploy_and_activate`. |
+| [cache.cache_valid](./plugins/module_utils/cache/cache_valid.py)           | Check whether a cache file is older than a number of minutes. |
+| [template.template](./plugins/module_utils/template/template.py)           | Render a Jinja2 template into a file (needs `jinja2`). |
 
+### Filters
 
+| Name                      | Description |
+|:--------------------------|:----|
+| [bodsch.core.clients_type](./plugins/filter/openvpn_persistent_pool.py)           | Select OpenVPN clients by type: `static` (default) or `roadrunner`. |
+| [bodsch.core.compare_list](./plugins/filter/verify.py)                            | Return the items of the first list that are also in the second. |
+| [bodsch.core.config_bool](./plugins/filter/types.py)                              | Turn a boolean into a string (`yes` / `no` by default). |
+| [bodsch.core.directory_path](./plugins/filter/directory_path.py)                  | Extract cache directory paths from nginx cache definitions. |
+| [bodsch.core.dns_lookup](./plugins/filter/dns.py)                                 | Resolve a name (A and AAAA records) and return the result as a dictionary. Needs `dnspython`. |
+| [bodsch.core.f2b_merge_jails](./plugins/filter/fail2ban_jails.py)                 | Merge two lists of Fail2Ban jail definitions by jail name. |
+| [bodsch.core.fstypes](./plugins/filter/mount_fstypes.py)                          | List the `fstype` of every mount definition. |
+| [bodsch.core.get_service](./plugins/filter/syslog_ng.py)                          | Find a service in the service facts by name prefix and return its name without `.service`. |
+| [bodsch.core.hostname](./plugins/filter/inventory.py)                             | Return a host identifier string using a preference list over facts. |
+| [bodsch.core.linked_version](./plugins/filter/linked_version.py)                  | Check whether a binary (`stat` result) is a link into the given install path. |
+| [bodsch.core.log_directories](./plugins/filter/syslog_ng.py)                      | List the log directories used by syslog-ng log definitions. |
+| [bodsch.core.merge_lists](./plugins/filter/sshd.py)                               | Merge a list of SSH host definitions into defaults by `host`; entries of the argument replace defaults with the same `host`. |
+| [bodsch.core.openvpn_clients](./plugins/filter/openvpn.py)                        | Append the `openvpn_mobile_clients` of a host to a list. |
+| [bodsch.core.parse_checksum](./plugins/filter/parse_checksum.py)                  | Extract the checksum for a specific artifact from a list of checksum lines. |
+| [bodsch.core.persistent_pool](./plugins/filter/openvpn_persistent_pool.py)        | List OpenVPN clients with a `static_ip` (name, state, static_ip). |
+| [bodsch.core.python_extra_args](./plugins/filter/python.py)                       | Build extra pip arguments; adds `--break-system-packages` for Python 3.11 and newer. |
+| [bodsch.core.remove_empty_values](./plugins/filter/clean_dictionary.py)           | Recursively remove `None`, empty strings, lists and dicts (keeps booleans and `0`). |
+| [bodsch.core.sshd_values](./plugins/filter/sshd.py)                               | Rename snake_case keys to sshd_config keywords (`permit_root_login` → `PermitRootLogin`). |
+| [bodsch.core.string_to_list](./plugins/filter/types.py)                           | Wrap a string or number in a list; lists are returned unchanged. |
+| [bodsch.core.support_tls](./plugins/filter/support_tls.py)                        | True when `ssl` is enabled and CA, certificate and key files are set. |
+| [bodsch.core.syslog_network_definition](./plugins/filter/syslog_ng.py)            | Render a syslog-ng network source or destination definition. |
+| [bodsch.core.tls_directory](./plugins/filter/support_tls.py)                      | Return the common directory of the CA, certificate and key files. |
+| [bodsch.core.type](./plugins/filter/types.py)                                     | Return the canonical Python type name (`str`, `int`, `dict`, ...). |
+| [bodsch.core.union_by](./plugins/filter/union_by.py)                              | Combine a list of dictionaries with a list of defaults by a key. |
+| [bodsch.core.upgrade](./plugins/filter/verify.py)                                 | Decide from two `stat` results whether an installed binary must be upgraded. |
+| [bodsch.core.verify_syslog_options](./plugins/filter/syslog_ng.py)                | Adapt syslog-ng global options to the syslog-ng version (`stats_freq` / `stats`). |
+
+```yaml
+- name: resolve a name with the system resolvers
+  ansible.builtin.debug:
+    msg: "{{ 'host.example.org' | bodsch.core.dns_lookup }}"
+
+- name: resolve a name with a given resolver and timeout
+  ansible.builtin.debug:
+    msg: "{{ 'host.example.org' | bodsch.core.dns_lookup(timeout=5, dns_resolvers=['192.0.2.53']) }}"
+```
+
+### Lookups
+
+| Name                      | Description |
+|:--------------------------|:----|
+| [bodsch.core.file_glob](./plugins/lookup/file_glob.py) | List files matching a pattern. |
+| [bodsch.core.rbw](./plugins/lookup/rbw.py)             | Read secrets from Vaultwarden via the `rbw` CLI (needs `rbw` on the controller). |
 
 ### Actions
 
@@ -101,7 +177,7 @@ pip install netaddr
 
 ## Installing this collection
 
-You can install the memsource collection with the Ansible Galaxy CLI:
+You can install the bodsch.core collection with the Ansible Galaxy CLI:
 
 ```bash
 #> ansible-galaxy collection install bodsch.core
@@ -124,17 +200,23 @@ collections:
 ```
 
 The python module dependencies are not installed by `ansible-galaxy`.  They can
-be manually installed using pip:
-
-```bash
-pip install -r requirements.txt
-```
+be manually installed using pip, see [Requirements & Dependencies](#requirements--dependencies).
 
 ## Using this collection
 
 
 You can either call modules by their Fully Qualified Collection Name (FQCN), such as `bodsch.core.remove_ansible_backups`, 
 or you can call modules by their short name if you list the `bodsch.core` collection in the playbook's `collections` keyword:
+
+```yaml
+- hosts: all
+  collections:
+    - bodsch.core
+  tasks:
+    - name: remove older ansible backup files
+      remove_ansible_backups:
+        path: /etc
+```
 
 
 ## Examples
@@ -242,32 +324,8 @@ or you can call modules by their short name if you list the `bodsch.core` collec
     clients:
       - name: molecule
         state: present
-        roadrunner: false
-        static_ip: 10.8.3.100
-        remote: server
-        port: 1194
-        proto: udp
-        device: tun
-        ping: 20
-        ping_restart: 45
-        cert: molecule.crt
-        key: molecule.key
-        tls_auth:
-          enabled: true
       - name: roadrunner_one
-        state: present
-        roadrunner: true
-        static_ip: 10.8.3.10
-        remote: server
-        port: 1194
-        proto: udp
-        device: tun
-        ping: 20
-        ping_restart: 45
-        cert: roadrunner_one.crt
-        key: roadrunner_one.key
-        tls_auth:
-          enabled: true
+        state: absent
     working_dir: /etc/easy-rsa
 ```
 
@@ -310,6 +368,10 @@ or you can call modules by their short name if you list the `bodsch.core` collec
 ### `bodsch.core.openvpn_version`
 
 ```yaml
+- name: Get OpenVPN version
+  bodsch.core.openvpn_version:
+  register: openvpn
+
 - name: Print parsed version
   ansible.builtin.debug:
     msg: "OpenVPN version: {{ openvpn.version }}"
@@ -382,18 +444,17 @@ or you can call modules by their short name if you list the `bodsch.core` collec
         versions:
           - ">= 2.28.0"
           - "< 2.30.0"
-          - "!~ 1.1.0"
+          - "!= 2.29.0"
   register: pip_requirements
 ```
 
 ### `bodsch.core.remove_ansible_backups`
 
 ```yaml
----
 - name: remove older ansible backup files
   bodsch.core.remove_ansible_backups:
     path: /etc
-    holds: 4
+    hold: 4
 ```
 
 ### `bodsch.core.sync_directory`
@@ -463,7 +524,7 @@ or you can call modules by their short name if you list the `bodsch.core` collec
       - /etc/passwd
       - /etc/shadow
       - /does/not/exist
-      
+
 - name: Use SHA-512 for checksums
   bodsch.core.find_files:
     names:
@@ -475,31 +536,19 @@ or you can call modules by their short name if you list the `bodsch.core` collec
 
 
 
-### `bodsch.core.atomic_file`
+### `atomic_file` (module util)
 
-```yaml
-from ansible_collections.bodsch.php.plugins.module_utils.atomic_file import AtomicFileWriter
+```python
+from ansible_collections.bodsch.core.plugins.module_utils.atomic_file import AtomicFileWriter
 
+# The data goes to a temporary file in the same directory, which then replaces
+# the destination. An existing file keeps its mode; a new one gets 0666 minus umask.
+# On an error the destination is left untouched and the temporary file is removed.
 try:
-    with AtomicFileWriter(
-        destination=data_file,
-        mode="w",
-        encoding="utf-8",
-    ) as file_handle:
+    with AtomicFileWriter(destination=data_file, mode="w", encoding="utf-8") as file_handle:
         file_handle.write(data)
-
-    exists = data_path.exists()
-
-    if not exists:
-        raise OSError(
-            f"Atomic write reported success, but destination is missing: {data_file}"
-        )
-
-    os.chmod(data_file, 0o0664)
-
-except (FileNotFoundError, NotADirectoryError, PermissionError, OSError) as exc:
-    self.module.log(f"ERROR: Atomic file write failed: {exc}")
-    raise
+except OSError as exc:
+    self.module.fail_json(msg=f"Atomic file write failed: {exc}")
 ```
 
 ### `bodsch.core.directories`
@@ -539,13 +588,18 @@ except (FileNotFoundError, NotADirectoryError, PermissionError, OSError) as exc:
       - path: templates
 ```
 
+## Testing
+
+Sanity and unit tests for the plugins are described in [tests/README.md](./tests/README.md).
+The roles are tested with molecule.
+
 ## Contribution
 
 Please read [Contribution](CONTRIBUTING.md)
 
 ## Development,  Branches (Git Tags)
 
-The `master` Branch is my *Working Horse* includes the "latest, hot shit" and can be complete broken!
+The `main` Branch is my *Working Horse* includes the "latest, hot shit" and can be complete broken!
 
 If you want to use something stable, please use a [Tagged Version](https://github.com/bodsch/ansible-collection-core/tags)!
 

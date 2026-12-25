@@ -361,7 +361,7 @@ def main() -> None:
     """
     module = AnsibleModule(
         argument_spec=dict(
-            parameters=dict(required=True, type="list"),
+            parameters=dict(required=True, type="list", elements="str"),
         ),
         supports_check_mode=True,
     )

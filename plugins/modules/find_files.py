@@ -51,7 +51,7 @@ options:
       - Calculate a checksum for regular files.
       - Checksums are only returned for existing regular files.
     type: bool
-    default: true
+    default: false
   checksum_algorithm:
     description:
       - Hash algorithm used when C(get_checksum=true).

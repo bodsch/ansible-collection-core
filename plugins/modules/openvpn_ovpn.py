@@ -456,8 +456,8 @@ def main():
             force=dict(required=False, default=False, type="bool"),
             username=dict(required=True, type="str"),
             destination_directory=dict(required=True, type="str"),
-            chdir=dict(required=False),
-            creates=dict(required=False),
+            chdir=dict(required=False, type="path"),
+            creates=dict(required=False, type="path"),
         ),
         supports_check_mode=False,
     )

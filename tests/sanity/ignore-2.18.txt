@@ -8,6 +8,8 @@ plugins/modules/bash_aliases.py validate-modules:import-before-documentation
 plugins/modules/bash_aliases.py validate-modules:missing-gplv3-license
 plugins/modules/check_mode.py validate-modules:import-before-documentation
 plugins/modules/check_mode.py validate-modules:missing-gplv3-license
+plugins/modules/deploy_and_activate.py validate-modules:missing-gplv3-license
+plugins/modules/deploy_and_activate_remote.py validate-modules:import-before-documentation
 plugins/modules/deploy_and_activate_remote.py validate-modules:missing-gplv3-license
 plugins/modules/directories.py validate-modules:import-before-documentation
 plugins/modules/directories.py validate-modules:missing-gplv3-license
@@ -17,14 +19,14 @@ plugins/modules/facts.py validate-modules:import-before-documentation
 plugins/modules/facts.py validate-modules:missing-gplv3-license
 plugins/modules/find_files.py validate-modules:import-before-documentation
 plugins/modules/find_files.py validate-modules:missing-gplv3-license
+plugins/modules/openvpn.py validate-modules:import-before-documentation
+plugins/modules/openvpn.py validate-modules:missing-gplv3-license
 plugins/modules/openvpn_client_certificate.py validate-modules:import-before-documentation
 plugins/modules/openvpn_client_certificate.py validate-modules:missing-gplv3-license
 plugins/modules/openvpn_crl.py validate-modules:import-before-documentation
 plugins/modules/openvpn_crl.py validate-modules:missing-gplv3-license
 plugins/modules/openvpn_ovpn.py validate-modules:import-before-documentation
 plugins/modules/openvpn_ovpn.py validate-modules:missing-gplv3-license
-plugins/modules/openvpn.py validate-modules:import-before-documentation
-plugins/modules/openvpn.py validate-modules:missing-gplv3-license
 plugins/modules/openvpn_version.py validate-modules:import-before-documentation
 plugins/modules/openvpn_version.py validate-modules:missing-gplv3-license
 plugins/modules/package_version.py validate-modules:import-before-documentation
