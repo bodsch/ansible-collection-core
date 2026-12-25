@@ -25,7 +25,7 @@ Usage:
 
 
 class FilterModule:
-    """ """
+    """Filter that derives a host identifier from facts."""
 
     def filters(self):
         return {

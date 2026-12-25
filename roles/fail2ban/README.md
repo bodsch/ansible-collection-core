@@ -97,7 +97,8 @@ Settings of `/etc/fail2ban/fail2ban.conf` below `default`: `loglevel`, `logtarge
 ### `fail2ban_jails`
 
 One section per jail in `/etc/fail2ban/jail.local`. `name` is required, `enabled`
-defaults to `true`; every other key is written as it is (lists are joined with spaces).
+defaults to `fail2ban_jail.default.jails_enabled` (`false` unless set); every other key is
+written as it is (lists are joined with spaces).
 
 When `fail2ban_jail.default.backend` is `systemd`, a `logpath` that is empty or contains
 `%(auth_log)s` is dropped, so the jail reads the journal; other log paths are kept.

@@ -21,7 +21,7 @@ Wenn der Wert 0 ist, wird er beibehalten.
 
 
 class FilterModule:
-    """ """
+    """Filter that removes empty values from nested data."""
 
     def filters(self):
         return {
@@ -29,7 +29,11 @@ class FilterModule:
         }
 
     def remove_empty_values(self, data):
-        """ """
+        """
+        Recursively drop None, "", {} and [] from dicts and lists.
+
+        Booleans (including False) and the number 0 are kept; other types are returned unchanged.
+        """
         display.vv(f"bodsch.core.remove_empty_values(self, {data})")
 
         def is_empty(value):

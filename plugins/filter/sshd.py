@@ -1,15 +1,16 @@
-# python 3 headers, required if submitting to Ansible
+# Apache-2.0 (see LICENSE or https://opensource.org/license/apache-2-0)
+# SPDX-License-Identifier: Apache-2.0
+
 from __future__ import annotations
 
-import json
-
+from ansible.errors import AnsibleFilterError
 from ansible.utils.display import Display
 
 display = Display()
 
 
 class FilterModule:
-    """ """
+    """Filters for the sshd role: merge_lists, sshd_values."""
 
     def filters(self):
         return {
@@ -18,45 +19,35 @@ class FilterModule:
         }
 
     def merge_lists(self, defaults, data):
-        """ """
-        count_defaults = len(defaults)
-        count_data = len(data)
+        """
+        Merge a list of ssh_config Host blocks into the default blocks by ``host``.
 
-        display.vv(
-            f"defaults: ({type(defaults)}) {count_defaults} - {defaults} entries"
-        )
-        display.vv(json.dumps(data, indent=2, sort_keys=False))
-        display.vv(
-            f"data    : ({type(data)}) {count_data} - {data} entries"
-        )
+        The user's blocks come first, in their order (ssh_config uses the first
+        match), followed by the defaults whose ``host`` the user did not define.
+        An empty value (``[]``, ``{}``, ``None``) for ``data`` means "no own blocks".
+        Neither argument is changed.
 
-        result = []
+        Example::
 
-        # short way
-        if count_defaults == 0:
-            return data
+            {{ ssh_defaults_config | bodsch.core.merge_lists(ssh_config) }}
+        """
+        if not data:
+            data = []
 
-        if count_data == 0:
-            return defaults
+        for arg_name, value in (("defaults", defaults), ("data", data)):
+            if not isinstance(value, list):
+                raise AnsibleFilterError(
+                    f"merge_lists: '{arg_name}' must be a list of dicts with a 'host' key, got {value!r}"
+                )
+            for entry in value:
+                if not isinstance(entry, dict) or "host" not in entry:
+                    raise AnsibleFilterError(
+                        f"merge_lists: every entry of '{arg_name}' needs a 'host' key, got {entry!r}"
+                    )
 
-        # our new list from users input
-        for d in data:
-            _name = d["host"]
-            # search the name in the default map
-            _defaults_name = self.__search(defaults, _name)
-            # display.vv(f"  _defaults_name    : {_defaults_name}")
-            # when not found, put these on the new result list
-            if not _defaults_name:
-                result.append(_defaults_name)
-            else:
-                # when found, remove these entry from the defaults list, its obsolete
-                for i in range(len(defaults)):
-                    if defaults[i]["host"] == _name:
-                        del defaults[i]
-                        break
-
-        # add both lists and sort
-        result = data + defaults
+        user_hosts = {entry["host"] for entry in data}
+        result = [dict(entry) for entry in data]
+        result.extend(dict(entry) for entry in defaults if entry["host"] not in user_hosts)
 
         display.vv(f"= result: {result}")
 
@@ -165,15 +156,3 @@ class FilterModule:
         display.v(f"= result: {result}")
 
         return result
-
-    def __sort_list(self, _list, _filter):
-        return sorted(_list, key=lambda k: k.get(_filter))
-
-    def __search(self, d, name):
-        res = None
-        for sub in d:
-            if sub["host"] == name:
-                res = sub
-                break
-
-        return res

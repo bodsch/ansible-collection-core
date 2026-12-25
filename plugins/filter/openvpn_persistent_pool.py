@@ -7,9 +7,7 @@ display = Display()
 
 
 class FilterModule:
-    """
-    Ansible file jinja2 tests
-    """
+    """OpenVPN client filters: persistent pool and client type."""
 
     def filters(self):
         return {
@@ -19,7 +17,7 @@ class FilterModule:
 
     def persistent_pool(self, data):
         """
-        Get the type of a variable
+        Return name, state and static_ip of every client that has a static_ip.
         """
         result = []
 
@@ -37,7 +35,10 @@ class FilterModule:
         return result
 
     def clients_type(self, data, type="static"):
-        """ """
+        """
+        Select clients by type: C(static) returns clients without O(roadrunner),
+        C(roadrunner) those with O(roadrunner=true).
+        """
         result = []
 
         for d in data:

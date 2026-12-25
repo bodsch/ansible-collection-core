@@ -16,8 +16,7 @@ display = Display()
 
 
 class FilterModule:
-    """
-    """
+    """Filter that turns directory paths into path definitions."""
 
     @staticmethod
     def filters() -> dict[str, Any]:

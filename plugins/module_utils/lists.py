@@ -6,7 +6,7 @@
 
 
 def find_in_list(list, value):
-    """ """
+    """Return the first dict in O(list) that has the key O(value), or None."""
     for entry in list:
         for k, v in entry.items():
             if k == value:

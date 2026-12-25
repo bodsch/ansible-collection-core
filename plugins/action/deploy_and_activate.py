@@ -289,7 +289,7 @@ class ActionModule(ActionBase):
         if task_vars is None:
             task_vars = {}
 
-        _ = super().run(tmp, task_vars)
+        super().run(tmp, task_vars)
         args: Dict[str, Any] = self._task.args.copy()
 
         remote_src = bool(args.get("remote_src", False))

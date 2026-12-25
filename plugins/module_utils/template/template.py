@@ -25,7 +25,7 @@ else:
 
 
 class TemplateHandler:
-    """ """
+    """Render Jinja2 templates into files for a module."""
 
     def __init__(self, module):
         self.module = module
@@ -35,7 +35,7 @@ class TemplateHandler:
         write_template(file_name, template, data)
 
     def write_when_changed(self, tmp_file, data_file, **kwargs):
-        """ """
+        """Placeholder: only logs its arguments and returns None."""
         self.module.log(f"write_when_changed(self, {tmp_file}, {data_file}, {kwargs})")
 
         # checksum = Checksum(self.module)

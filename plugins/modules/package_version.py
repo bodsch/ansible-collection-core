@@ -134,7 +134,7 @@ msg:
 
 
 class PackageVersion(object):
-    """ """
+    """Look up the available version of a package with the distribution's package manager."""
 
     def __init__(self, module):
 
@@ -154,7 +154,10 @@ class PackageVersion(object):
         )
 
     def run(self):
-        """ """
+        """
+        Return the module result: C(available) holds full, platform, major and compressed
+        version; failed=True for an unsupported distribution or an unknown package.
+        """
         version = ""
         error = True
         msg = f"unknown or unsupported distribution: '{self.distribution}'"

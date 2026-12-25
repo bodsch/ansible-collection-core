@@ -281,7 +281,7 @@ class _CapsValue:
                 entries.append(p)
                 continue
 
-            cap_name, _, flags = m.group(1), m.group(2), m.group(3)
+            cap_name, flags = m.group(1), m.group(3)
             flags_norm = "".join(sorted(flags))
             # Canonical operator is '=' (getcap output style).
             entries.append(f"{cap_name}={flags_norm}")

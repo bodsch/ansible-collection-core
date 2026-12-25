@@ -44,6 +44,7 @@ Tests for single plugins:
 | `plugins/filter/test_sshd.py` | `merge_lists`: user Host blocks first, remaining defaults after, arguments not changed, empty input (`{}` is the sshd role default), `AnsibleFilterError` for entries without `host`; `sshd_values` key mapping. |
 | `plugins/filter/test_mount_fstypes.py` | `fstypes`: fstype list in order, `None` as empty, missing `fstype` names mountpoint and source, `AnsibleFilterError` for invalid input. |
 | `plugins/filter/test_support_tls.py` | `support_tls` / `tls_directory`: complete and incomplete `ssl` sections, files in different directories, invalid input (same contract as in bodsch.certs). |
+| `plugins/filter/test_openvpn_clients.py` | `openvpn_clients`: mobile clients of a host appended, input list not changed, hosts without clients, empty start. |
 | `plugins/filter/test_python.py` | `python_extra_args`: piped list kept, order kept and duplicates removed, `--break-system-packages` from 3.11, arguments not changed, `AnsibleFilterError` for invalid input. |
 | `plugins/filter/test_syslog_ng.py` | `syslog_network_definition`: keys before `ip` kept, `ip` first (positional host in destinations), value types, nested dicts; `verify_syslog_options`: `stats_freq` → `stats.freq` from 4.1, `stats` removed below, input not changed; `get_service`, `log_directories`. |
 | `plugins/filter/test_types.py` | `config_bool`: booleans become `true_as`/`false_as`, other values pass through unchanged; `string_to_list`. |

@@ -49,6 +49,7 @@ description:
 
 attributes:
   check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
     support: full
 
 notes:

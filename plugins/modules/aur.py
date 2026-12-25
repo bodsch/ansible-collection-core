@@ -106,6 +106,7 @@ requirements:
 
 attributes:
   check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
     support: none
 """
 
@@ -188,7 +189,6 @@ class AnsibleModuleLike(Protocol):
         Returns:
             Absolute path to the executable, or None if not found and not required.
         """
-        ...
 
     def run_command(
         self, args: Sequence[str], check_rc: bool = True
@@ -203,7 +203,6 @@ class AnsibleModuleLike(Protocol):
         Returns:
             Tuple ``(rc, stdout, stderr)``.
         """
-        ...
 
     def log(self, msg: str = "", **kwargs: Any) -> None:
         """
@@ -213,7 +212,6 @@ class AnsibleModuleLike(Protocol):
             msg: Message text.
             **kwargs: Additional structured log fields (module dependent).
         """
-        ...
 
 
 _PACMAN_Q_RE = re.compile(r"^(?P<name>\S+)\s+(?P<ver>\S+)\s*$", re.MULTILINE)
@@ -294,7 +292,7 @@ class Aur:
                 self.name,
             ]
 
-            rc, _, err = self._exec(args)
+            rc, _out, err = self._exec(args)
 
             if rc == 0:
                 return dict(
@@ -360,7 +358,7 @@ class Aur:
             package,
         ]
 
-        rc, out, _ = self._exec(args, check=False)
+        rc, out, _err = self._exec(args, check=False)
 
         version_key: Optional[str] = None
         full_version: Optional[str] = None
@@ -688,7 +686,7 @@ class Aur:
         """
         self.module.log(f"Aur::_find_pkgbuild_dir(root_dir: {root_dir})")
 
-        for dirpath, _, filenames in os.walk(root_dir):
+        for dirpath, _dirnames, filenames in os.walk(root_dir):
             if "PKGBUILD" in filenames:
                 return dirpath
         return None

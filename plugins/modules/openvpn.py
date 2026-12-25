@@ -6,10 +6,10 @@
 from __future__ import absolute_import, division, print_function
 
 import os
-import sys
 
 from ansible.module_utils import distro
 from ansible.module_utils.basic import AnsibleModule
+from ansible_collections.bodsch.core.plugins.module_utils.pem import first_certificate
 
 # ---------------------------------------------------------------------------------------
 
@@ -195,9 +195,8 @@ class OpenVPN(object):
         self._openvpn = module.get_bin_path("openvpn", True)
         self._easyrsa = module.get_bin_path("easyrsa", True)
 
-        self.distribution, self.version, self.codename = distro.linux_distribution(
-            full_distribution_name=False
-        )
+        self.distribution = distro.id()
+        self.version = distro.version()
 
     def run(self):
         """
@@ -302,7 +301,10 @@ class OpenVPN(object):
                 with open(key_file, "r") as k_file:
                     k_data = k_file.read().rstrip("\n")
 
-                cert = self.extract_certs_as_strings(cert_file)[0].rstrip("\n")
+                try:
+                    cert = first_certificate(cert_file)
+                except ValueError as exc:
+                    self.module.fail_json(msg=f"invalid client certificate: {exc}")
 
                 # take openvpn client template and fill
                 from jinja2 import Template
@@ -342,37 +344,6 @@ class OpenVPN(object):
 
         return result
 
-    def extract_certs_as_strings(self, cert_file):
-        certs = []
-        with open(cert_file) as whole_cert:
-            cert_started = False
-            content = ""
-            for line in whole_cert:
-                if "-----BEGIN CERTIFICATE-----" in line:
-                    if not cert_started:
-                        content += line
-                        cert_started = True
-                    else:
-                        print("Error, start cert found but already started")
-                        sys.exit(1)
-                elif "-----END CERTIFICATE-----" in line:
-                    if cert_started:
-                        content += line
-                        certs.append(content)
-                        content = ""
-                        cert_started = False
-                    else:
-                        print("Error, cert end found without start")
-                        sys.exit(1)
-                elif cert_started:
-                    content += line
-
-            if cert_started:
-                print("The file is corrupted")
-                sys.exit(1)
-
-        return certs
-
     def __vpn_user_req(self):
         """ """
         req_file = os.path.join("pki", "reqs", "{}.req".format(self._username))
@@ -406,7 +377,7 @@ def main():
     args = dict(
         state=dict(default="genkey", choices=["genkey", "create_user"]),
         force=dict(required=False, default=False, type="bool"),
-        secret=dict(required=True, type="str"),
+        secret=dict(required=True, type="str", no_log=False),
         username=dict(required=False, type="str"),
         easyrsa_directory=dict(required=False, type="str"),
         destination_directory=dict(required=False, type="str"),

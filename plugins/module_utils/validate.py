@@ -6,7 +6,11 @@
 
 
 def validate(value, default=None):
-    """ """
+    """
+    Return O(value) if it is truthy, otherwise O(default).
+
+    Meant for truth tests: since bool is a subclass of int, True is returned as 1.
+    """
     if value:
         if isinstance(value, str) or isinstance(value, list) or isinstance(value, dict):
             if len(value) > 0:

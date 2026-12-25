@@ -434,7 +434,7 @@ class Deb822RepoManager:
         """
         self._m.log(f"Deb822RepoManager::_dpkg_owns_path(path: {path})")
 
-        rc, out, _ = self._m.run_command(["dpkg-query", "-S", path], check_rc=False)
+        rc, out, _err = self._m.run_command(["dpkg-query", "-S", path], check_rc=False)
         if rc != 0:
             return None
 
@@ -729,9 +729,8 @@ class Deb822RepoManager:
             f"Deb822RepoManager::_ensure_downloaded_file(url: {url}, dest: {dest}, mode: {mode}, checksum: {checksum}, check_mode: {check_mode})"
         )
 
-        tmp, _ = self._download_to_temp(url=url, checksum=checksum)
+        tmp, tmp_sha = self._download_to_temp(url=url, checksum=checksum)
         # Compare hash to dest
-        tmp_sha = self._sha256_file(tmp)
         if os.path.exists(dest) and self._sha256_file(dest) == tmp_sha:
             self._safe_unlink(tmp)
             self._ensure_mode(dest, mode, check_mode=check_mode)

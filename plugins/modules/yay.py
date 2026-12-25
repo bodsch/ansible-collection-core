@@ -94,6 +94,7 @@ requirements:
 
 attributes:
   check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
     support: none
 """
 
@@ -196,7 +197,6 @@ class AnsibleModuleLike(Protocol):
         Returns:
             Absolute path to the executable, or None if not found and not required.
         """
-        ...
 
     def run_command(
         self, args: Sequence[str], check_rc: bool = True
@@ -211,7 +211,6 @@ class AnsibleModuleLike(Protocol):
         Returns:
             Tuple ``(rc, stdout, stderr)``.
         """
-        ...
 
     def log(self, msg: str = "", **kwargs: Any) -> None:
         """
@@ -221,7 +220,6 @@ class AnsibleModuleLike(Protocol):
             msg: Message text.
             **kwargs: Additional structured log fields (module dependent).
         """
-        ...
 
 
 # "pacman --query" prints one "<name> <version>" pair per line.

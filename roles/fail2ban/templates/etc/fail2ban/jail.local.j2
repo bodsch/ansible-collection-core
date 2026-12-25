@@ -4,26 +4,25 @@
 {% set default_backend = fail2ban_jail.default.backend | default('systemd') %}
 # default_backend: {{ default_backend }}
 {% for service in fail2ban_jails  %}
-  {% set is_enabled = service.enabled | default(true) | bool %}
+  {% set is_enabled = service.enabled | default(fail2ban_jail.default.jails_enabled | default(false)) | bool %}
 [{{ service.name }}]
 enabled         = {{ is_enabled | bodsch.core.config_bool(true_as='true', false_as='false') }}
-  {% set _ = service.pop('name') %}
-  {% set _ = service.pop('enabled') %}
+  {% set skip_options = ["name", "enabled"] %}
   {% set backend = service.backend | default(default_backend) %}
   {% if service.logpath is defined and
         service.logpath | string | length > 0 %}
     {% set backend = "auto" %}
   {% endif %}
   {% if (default_backend == "systemd" and backend not in ["pyinotify", "gamin", "polling", "auto"] ) and service.logpath is defined %}
-    {% set _ = service.pop('logpath') %}
+    {% set skip_options = skip_options + ["logpath"] %}
   {% endif %}
   {% if default_backend == "systemd" and
         service.logpath is defined and
         service.logpath | string | length > 0 and
         "%(auth_log)s" in service.logpath %}
-    {% set _ = service.pop('logpath') %}
+    {% set skip_options = skip_options + ["logpath"] %}
   {% endif %}
-  {% for option, value in service.items() %}
+  {% for option, value in service.items() if option not in skip_options %}
     {% set is_type_list = value | bodsch.core.type == "list" %}
     {% if is_type_list %}
       {% set _value = value | join(' ') %}

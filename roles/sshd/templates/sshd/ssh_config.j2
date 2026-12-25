@@ -22,9 +22,8 @@ Include /etc/ssh/ssh_config.d/*.conf
 
 {% for h in ssh_config %}
   {% set host = h.get('host') %}
-  {% set _ = h.pop('host') %}
 Host {{ host }}
-  {% for k, v in h.items() %}
+  {% for k, v in h.items() if k != "host" %}
     {% if k == "IdentityFile" and
           v | bodsch.core.type == "list" %}
       {% for x in v %}

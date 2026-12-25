@@ -114,6 +114,7 @@ Usage examples are in [plugins/README.md](./plugins/README.md).
 | [file](./plugins/module_utils/file.py)                                     | Create links, remove files, change modes. |
 | [lists](./plugins/module_utils/lists.py)                                   | Find values in lists and compare two lists. |
 | [module_results](./plugins/module_utils/module_results.py)                 | Aggregate per-item module results into combined state/changed/failed maps. |
+| [pem](./plugins/module_utils/pem.py)                                       | Extract PEM certificate blocks from text or a file (no `cryptography` needed). |
 | [passlib_bcrypt5_compat](./plugins/module_utils/passlib_bcrypt5_compat.py) | Compatibility helpers for using `passlib` 1.7.4 with `bcrypt` 5.x |
 | [validate](./plugins/module_utils/validate.py)                             | Return a value or a default for empty values. |
 | [versioned_deployment](./plugins/module_utils/versioned_deployment.py)     | Deployment engine of `bodsch.core.deploy_and_activate`. |
@@ -135,17 +136,17 @@ Usage examples are in [plugins/README.md](./plugins/README.md).
 | [bodsch.core.hostname](./plugins/filter/inventory.py)                             | Return a host identifier string using a preference list over facts. |
 | [bodsch.core.linked_version](./plugins/filter/linked_version.py)                  | Check whether a binary (`stat` result) is a link into the given install path. |
 | [bodsch.core.log_directories](./plugins/filter/syslog_ng.py)                      | List the log directories used by syslog-ng log definitions. |
-| [bodsch.core.merge_lists](./plugins/filter/sshd.py)                               | Merge a list of SSH host definitions into defaults by `host`; entries of the argument replace defaults with the same `host`. |
+| [bodsch.core.merge_lists](./plugins/filter/sshd.py)                               | Merge a list of SSH host definitions into defaults by `host`; entries of the argument come first and replace defaults with the same `host`. |
 | [bodsch.core.openvpn_clients](./plugins/filter/openvpn.py)                        | Append the `openvpn_mobile_clients` of a host to a list. |
 | [bodsch.core.parse_checksum](./plugins/filter/parse_checksum.py)                  | Extract the checksum for a specific artifact from a list of checksum lines. |
 | [bodsch.core.persistent_pool](./plugins/filter/openvpn_persistent_pool.py)        | List OpenVPN clients with a `static_ip` (name, state, static_ip). |
-| [bodsch.core.python_extra_args](./plugins/filter/python.py)                       | Build extra pip arguments; adds `--break-system-packages` for Python 3.11 and newer. |
+| [bodsch.core.python_extra_args](./plugins/filter/python.py)                       | Build the pip `extra_args` string from the piped list; adds `--break-system-packages` for Python 3.11 and newer. |
 | [bodsch.core.remove_empty_values](./plugins/filter/clean_dictionary.py)           | Recursively remove `None`, empty strings, lists and dicts (keeps booleans and `0`). |
 | [bodsch.core.sshd_values](./plugins/filter/sshd.py)                               | Rename snake_case keys to sshd_config keywords (`permit_root_login` → `PermitRootLogin`). |
 | [bodsch.core.string_to_list](./plugins/filter/types.py)                           | Wrap a string or number in a list; lists are returned unchanged. |
 | [bodsch.core.support_tls](./plugins/filter/support_tls.py)                        | True when `ssl` is enabled and CA, certificate and key files are set. |
 | [bodsch.core.syslog_network_definition](./plugins/filter/syslog_ng.py)            | Render a syslog-ng network source or destination definition. |
-| [bodsch.core.tls_directory](./plugins/filter/support_tls.py)                      | Return the common directory of the CA, certificate and key files. |
+| [bodsch.core.tls_directory](./plugins/filter/support_tls.py)                      | Return the common directory of the CA, certificate and key files; none if they are missing or in different directories. |
 | [bodsch.core.type](./plugins/filter/types.py)                                     | Return the canonical Python type name (`str`, `int`, `dict`, ...). |
 | [bodsch.core.union_by](./plugins/filter/union_by.py)                              | Combine a list of dictionaries with a list of defaults by a key. |
 | [bodsch.core.upgrade](./plugins/filter/verify.py)                                 | Decide from two `stat` results whether an installed binary must be upgraded. |

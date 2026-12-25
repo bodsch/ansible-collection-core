@@ -21,9 +21,9 @@ from __future__ import absolute_import, division, print_function
 
 import hashlib
 import os
-import sys
 
 from ansible.module_utils.basic import AnsibleModule
+from ansible_collections.bodsch.core.plugins.module_utils.pem import first_certificate
 
 # ---------------------------------------------------------------------------------------
 
@@ -269,7 +269,10 @@ class OpenVPNOvpn(object):
             with open(self.key_file, "r") as k_file:
                 k_data = k_file.read().rstrip("\n")
 
-            cert = self.__extract_certs_as_strings(self.crt_file)[0].rstrip("\n")
+            try:
+                cert = first_certificate(self.crt_file)
+            except ValueError as exc:
+                self.module.fail_json(msg=f"invalid client certificate: {exc}")
 
             tpl = "/etc/openvpn/client.ovpn.template"
 
@@ -326,50 +329,6 @@ class OpenVPNOvpn(object):
             changed=True,
             message=f"ovpn file {self.dst_file} successful removed.",
         )
-
-    def __extract_certs_as_strings(self, cert_file):
-        """
-        Extract PEM certificate blocks from a certificate file.
-
-        The method parses the file line by line and returns all complete
-        certificate blocks as individual strings.
-
-        Args:
-            cert_file: Path to the certificate file that may contain one or
-                more PEM certificate blocks.
-
-        Returns:
-            list: List of PEM certificate strings in the order they were found.
-        """
-        certs = []
-        with open(cert_file) as whole_cert:
-            cert_started = False
-            content = ""
-            for line in whole_cert:
-                if "-----BEGIN CERTIFICATE-----" in line:
-                    if not cert_started:
-                        content += line
-                        cert_started = True
-                    else:
-                        print("Error, start cert found but already started")
-                        sys.exit(1)
-                elif "-----END CERTIFICATE-----" in line:
-                    if cert_started:
-                        content += line
-                        certs.append(content)
-                        content = ""
-                        cert_started = False
-                    else:
-                        print("Error, cert end found without start")
-                        sys.exit(1)
-                elif cert_started:
-                    content += line
-
-            if cert_started:
-                print("The file is corrupted")
-                sys.exit(1)
-
-        return certs
 
     def __validate_checksums(self):
         """

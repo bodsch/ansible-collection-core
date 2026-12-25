@@ -39,13 +39,11 @@ _daemon         = {{ item.default.daemon }}
 [Definition]
   {% if item.definition.daemon is defined %}
 _daemon         = {{ item.definition.daemon }}
-    {% set _ = item.definition.pop('daemon') %}
   {% endif %}
   {% if item.definition.port is defined %}
 _port           = {{ item.definition.port }}
-    {% set _ = item.definition.pop('port') %}
   {% endif %}
-  {% for k, v in item.definition.items() %}
+  {% for k, v in item.definition.items() if k not in ["daemon", "port"] %}
     {% if v | bodsch.core.type == 'list' %}
 {{ "%-15s" | format(k,) }} = {{ v | join('\n') | indent(18, False) }}
     {% else %}

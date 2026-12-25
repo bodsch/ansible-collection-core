@@ -19,7 +19,7 @@ def create_link(source, destination, force=False):
 
 
 def remove_file(file_name):
-    """ """
+    """Remove O(file_name) if it exists. Returns True if a file was removed."""
     if os.path.exists(file_name):
         os.remove(file_name)
         return True
@@ -28,7 +28,7 @@ def remove_file(file_name):
 
 
 def chmod(file_name, mode):
-    """ """
+    """Set the octal string O(mode) on O(file_name) if the file exists and mode is not None."""
     if os.path.exists(file_name):
         if mode is not None:
             os.chmod(file_name, int(mode, base=8))

@@ -78,7 +78,8 @@ options:
   base_path:
     description:
       - Base directory prepended to all relative paths.
-    type: str
+      - C(~) and environment variables (C($HOME)) are expanded on the managed node.
+    type: path
     default: "/"
   owner:
     description:
@@ -101,8 +102,8 @@ options:
     required: true
     suboptions:
       path:
-        description: Absolute or relative directory path.
-        type: str
+        description: Absolute or relative directory path; C(~) and environment variables are expanded.
+        type: path
         required: true
       owner:
         description: Override owner for this directory.
@@ -305,43 +306,13 @@ class Directories:
         except (ValueError, TypeError) as exc:
             raise ValueError(f"Invalid mode '{mode_str}': {exc}") from exc
 
-    def _expand(self, value: str) -> str:
-        """Expand environment variables and a leading ``~`` in *value*.
-
-        Both ``base_path`` and individual path entries may contain shell-style
-        references that Ansible passes through verbatim:
-
-        - **Environment variables** (``$HOME``, ``${HOME}``) are substituted via
-          ``os.path.expandvars`` using the environment of the running module
-          process (which, under ``become_user``, is that target user's
-          environment).
-        - **A leading ``~``** (or ``~user``) is resolved to the corresponding
-          home directory via ``os.path.expanduser``.  This works even when the
-          ``HOME`` environment variable is unset, because ``expanduser`` falls
-          back to the ``pwd`` database for the current UID.
-
-        Variable expansion runs first so that a value such as ``$HOME/foo`` is
-        resolved before the (now redundant) tilde pass.
-
-        Args:
-            value (str): Raw path fragment, possibly containing ``~`` or
-                environment-variable references.
-
-        Returns:
-            str: The fully expanded string.  Returns *value* unchanged when it
-            is falsy (e.g. ``None`` or empty).
-        """
-        if not value:
-            return value
-        return os.path.expanduser(os.path.expandvars(value))
-
     def _resolve_path(self, base_path: str, path: str) -> str:
         """Resolve *path* to a normalised absolute filesystem path.
 
-        Both *base_path* and *path* are first run through :meth:`_expand` so
-        that ``~`` and environment-variable references (``$HOME``,
-        ``${HOME}``) are resolved.  The resolution strategy then depends on
-        whether the expanded *path* is absolute:
+        ``~`` and environment-variable references (``$HOME``, ``${HOME}``) are
+        already expanded by the argument spec (``type="path"``), using the
+        environment of the module process (under ``become_user`` that user's).
+        The resolution strategy depends on whether *path* is absolute:
 
         - **Absolute path** (starts with ``/``): returned as-is after
           ``os.path.normpath`` normalisation (removes redundant separators and
@@ -362,13 +333,10 @@ class Directories:
             '/srv/app/data/cache'
             >>> self._resolve_path("/srv/app", "/opt/shared")
             '/opt/shared'
-            >>> self._resolve_path("~/.config/pipewire", "client.conf.d")
+            >>> self._resolve_path("/home/alice/.config/pipewire", "client.conf.d")
             '/home/alice/.config/pipewire/client.conf.d'
         """
         # self.module.log(f"Directories::_resolve_path(base_path: {base_path}, path: {path})")
-
-        base_path = self._expand(base_path)
-        path = self._expand(path)
 
         if os.path.isabs(path):
             return os.path.normpath(path)
@@ -559,7 +527,7 @@ def main() -> None:
     via ``exit_json`` (success) or ``fail_json`` (error inside ``run``).
     """
     args = dict(
-        base_path=dict(type="str", default="/"),
+        base_path=dict(type="path", default="/"),
         owner=dict(type="str", default=None),
         group=dict(type="str", default=None),
         mode=dict(type="str", default="0755"),
@@ -568,7 +536,7 @@ def main() -> None:
             elements="dict",
             required=True,
             options=dict(
-                path=dict(type="str", required=True),
+                path=dict(type="path", required=True),
                 owner=dict(type="str", default=None),
                 group=dict(type="str", default=None),
                 mode=dict(type="str", default=None),

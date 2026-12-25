@@ -134,11 +134,12 @@ Certificate and CRL helpers modelled on `community.crypto` (`get_crl_info`,
 
 ### `python`
 
-- `python_extra_args(python_version=ansible_python.version, extra_args=[], break_system_packages=True)`, e.g. `[] | bodsch.core.python_extra_args(python_version=ansible_python.version)`
+- `python_extra_args(python_version=ansible_python.version, extra_args=[], break_system_packages=True)`, e.g. `my_pip_args | default([]) | bodsch.core.python_extra_args(python_version=ansible_python.version)`. The piped list and `extra_args` are joined in this order, duplicates removed.
 
 ### `union_by`
 
 - `union_by(defaults, union_by='name')`, e.g. `docker_python_packages | bodsch.core.union_by(docker_defaults_python_packages, union_by='name')`
+- Both arguments are lists of dicts. The defaults keep their order; an entry with the same `union_by` value replaces the default completely; other entries are appended.
 
 ### `parse_checksum`
 

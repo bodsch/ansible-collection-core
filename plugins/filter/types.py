@@ -17,6 +17,8 @@ display = Display()
 
 
 class FilterModule:
+    """Type helpers: type, config_bool, string_to_list."""
+
     def filters(self):
         return {
             "type": self.var_type,
@@ -81,26 +83,19 @@ class FilterModule:
 
     def config_bool_as_string(self, data, true_as="yes", false_as="no"):
         """
-        return string for boolean
+        Return O(true_as) / O(false_as) for a boolean; any other value is returned unchanged.
+
+        Example: C({{ value | bodsch.core.config_bool(true_as='on', false_as='off') }})
         """
-        # display.vv(f"bodsch.core.config_bool({data}, {type(data)}, {true_as}, {false_as})")
-
-        result = false_as
-
         if isinstance(data, bool):
-            result = true_as if data else false_as
+            return true_as if data else false_as
 
-        if type(data) is None:
-            result = False
-        elif type(data) is bool:
-            result = true_as if data else false_as
-        else:
-            result = data
-
-        return result
+        return data
 
     def string_to_list(self, data):
-        """ """
+        """
+        Wrap a string or int in a list, return a list unchanged and anything else as [].
+        """
         # display.vv(f"bodsch.core.string_to_list({data})")
 
         result = []

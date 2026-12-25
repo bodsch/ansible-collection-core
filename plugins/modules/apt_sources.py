@@ -190,7 +190,6 @@ class AnsibleModuleLike(Protocol):
         Returns:
             Absolute path to the executable, or None if not found and not required.
         """
-        ...
 
     def run_command(
         self, args: Sequence[str], check_rc: bool = True
@@ -205,7 +204,6 @@ class AnsibleModuleLike(Protocol):
         Returns:
             Tuple ``(rc, stdout, stderr)``.
         """
-        ...
 
     def log(self, msg: str = "", **kwargs: Any) -> None:
         """
@@ -215,7 +213,6 @@ class AnsibleModuleLike(Protocol):
             msg: Message text.
             **kwargs: Additional structured log fields (module dependent).
         """
-        ...
 
 
 class AptSources:
@@ -365,7 +362,7 @@ class AptSources:
         # --------------------------------------------------------------------------
         # Optionally update cache only if something changed
         if self.update_cache and (key_res.changed or repo_res.changed):
-            _, out = mng.apt_update(check_mode=self.module.check_mode)
+            _rc, out = mng.apt_update(check_mode=self.module.check_mode)
             messages.append("apt-get update executed")
             if out:
                 # keep it short to avoid noisy output
@@ -428,9 +425,11 @@ def main() -> None:
         architectures=dict(type="list", elements="str", default=[]),
         enabled=dict(type="bool", default=True),
         signed_by=dict(type="str", required=False),
+        # public signing keys and keyring paths, not secrets
         key=dict(
             type="dict",
             required=False,
+            no_log=False,
             options=dict(
                 method=dict(
                     type="str", choices=["none", "download", "deb"], default="none"
@@ -442,7 +441,7 @@ def main() -> None:
                 validate=dict(type="bool", default=True),
                 mode=dict(type="str", default="0644"),
                 deb_cache_path=dict(type="str", required=False),
-                deb_keyring_path=dict(type="str", required=False),
+                deb_keyring_path=dict(type="str", required=False, no_log=False),
             ),
         ),
         update_cache=dict(type="bool", default=False),
