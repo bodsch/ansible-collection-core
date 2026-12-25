@@ -1,26 +1,39 @@
 ---
 
-- name: create openvpn server directory
-  ansible.builtin.file:
-    state: directory
-    path: '{{ openvpn_directory }}/server'
+- name: create openvpn directories
+  bodsch.core.directories:
+    base_path: "{{ openvpn_directory }}"
     owner: "{{ openvpn_owner }}"
     group: "{{ openvpn_group }}"
     mode: "0755"
+    paths:
+      - path: "server"
+      - path: "keys/server"
   tags:
     - openvpn
     - openvpn_setup
 
-- name: create server key directory
-  ansible.builtin.file:
-    state: directory
-    path: '{{ openvpn_directory }}/keys/server'
-    owner: "{{ openvpn_owner }}"
-    group: "{{ openvpn_group }}"
-    mode: "0755"
-  tags:
-    - openvpn
-    - openvpn_setup
+# - name: create openvpn server directory
+#   ansible.builtin.file:
+#     state: directory
+#     path: '{{ openvpn_directory }}/server'
+#     owner: "{{ openvpn_owner }}"
+#     group: "{{ openvpn_group }}"
+#     mode: "0755"
+#   tags:
+#     - openvpn
+#     - openvpn_setup
+#
+# - name: create server key directory
+#   ansible.builtin.file:
+#     state: directory
+#     path: '{{ openvpn_directory }}/keys/server'
+#     owner: "{{ openvpn_owner }}"
+#     group: "{{ openvpn_group }}"
+#     mode: "0755"
+#   tags:
+#     - openvpn
+#     - openvpn_setup
 
 # ------------------------------------------------------------------------------------------------
 
@@ -256,6 +269,33 @@
     - openvpn_persistent_pool is defined
     - openvpn_persistent_pool | count > 0
     - item.state | default('present') == 'present'
+
+# ------------------------------------------------------------------------------------------------
+
+# - name: define client name to '{{ client.name }}'
+#   ansible.builtin.set_fact:
+#     openvpn_client_name: "{{ client.name }}"
+
+- name: systemd
+  when:
+    - ansible_facts.service_mgr | lower == "systemd"
+    - openvpn_server.management.socket | default('') | string | length > 0
+    - openvpn_server.management.client_group | default('') | string | length > 0
+  block:
+    - name: ensure {{ openvpn_service_name }}.service.d is present
+      ansible.builtin.file:
+        dest: /etc/systemd/system/{{ openvpn_service_name }}.service.d
+        state: directory
+        mode: "0755"
+
+    - name: create overwrite.conf for systemd
+      ansible.builtin.template:
+        src: init/systemd/override-server.conf.j2
+        dest: "/etc/systemd/system/{{ openvpn_service_name }}.service.d/override.conf"
+        mode: "0444"
+      notify:
+        - systemctl daemon-reload
+        - restart openvpn-server
 
 - name: create link for openrc init
   ansible.builtin.file:

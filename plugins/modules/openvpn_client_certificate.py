@@ -379,7 +379,7 @@ class OpenVPNClientCertificate:
 
         return {
             "changed": _changed,
-            "failed": failed,
+            "failed": _failed,
             "state": result_state,
         }
 

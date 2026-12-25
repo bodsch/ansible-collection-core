@@ -87,7 +87,8 @@ openvpn_defaults_server:
     hostname: ""
     port: ""
     password: ""
-    socket: ""
+    socket: ""                    # /run/openvpn/server.sock
+    client_group: ""              # openvpn-mgmt
 
 openvpn_defaults_push:
   routes: []

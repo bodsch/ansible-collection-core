@@ -268,7 +268,7 @@ class EasyRsa:
 
         result: Dict[str, Any] = {
             "changed": _changed,
-            "failed": failed,
+            "failed": _failed,
             "state": result_state,
         }
 

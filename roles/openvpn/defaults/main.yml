@@ -81,6 +81,7 @@ openvpn_server:
     port: ""
     password: ""
     socket: ""
+    client_group: ""
 
 openvpn_persistent_pool: []
 #   - name: darillium.matrix.lan
