@@ -213,3 +213,34 @@ def test_requirement_entries_must_be_dicts():
     result = run_module_main(module, {"state": "present", "name": "app", "requirements": ["requests"]})
     assert result.failed
     assert "requirements" in result.result["msg"]
+
+
+def test_absent_needs_no_requirements(monkeypatch):
+    """Removing the files must not demand the list of packages."""
+    module = importlib.import_module(MODULE)
+    monkeypatch.setattr(module.PipRequirements, "run", lambda self: {"changed": False})
+    result = run_module_main(module, {"state": "absent", "name": "app"})
+    assert not result.failed, result.result
+
+
+@pytest.mark.parametrize("args", [{"name": "app"}, {"state": "present", "name": "app"}])
+def test_present_still_requires_requirements(monkeypatch, args):
+    module = importlib.import_module(MODULE)
+    monkeypatch.setattr(module.PipRequirements, "run", _must_not_run)
+    result = run_module_main(module, args)
+    assert result.failed
+    assert "requirements" in result.result["msg"]
+
+
+def test_absent_without_requirements_removes_files(cache):
+    cache.run()
+    module = importlib.import_module(MODULE)
+    obj = module.PipRequirements(FakeModule({"state": "absent", "name": "app", "requirements": None}))
+    obj.cache_directory, obj.requirements_file_name, obj.checksum_file_name = cache.dir, cache.txt, cache.checksum
+
+    assert obj.run()["changed"] is True
+    assert os.listdir(cache.dir) == []
+
+
+def _must_not_run(self):
+    raise AssertionError("run() must not start")

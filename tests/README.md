@@ -33,6 +33,14 @@ each test file and marked `xfail(strict=True)`. When a plugin gets fixed, its te
 passes unexpectedly and **fails** the run: remove the entry then. Do not add entries
 for new code: fix the code.
 
+### CI
+
+`.github/workflows/plugins.yml` runs sanity (`plugins/`, `tests/unit/`) and the unit tests
+with ansible-core 2.17 (Python 3.10), 2.18 (Python 3.11) and the latest release.
+
+The sanity job runs with `continue-on-error: true` until the existing findings are fixed;
+it shows the results but does not fail the workflow. The unit tests do.
+
 ### Running
 
 `ansible-test` needs the collection at `.../ansible_collections/bodsch/core/`:
@@ -55,7 +63,9 @@ imported from somewhere else (e.g. an installed copy in `~/.ansible/collections`
 
 ## Sanity ignores
 
-`tests/sanity/ignore-<ansible-core version>.txt`, one file per tested core version.
+`tests/sanity/ignore-<ansible-core version>.txt`, one file per core version tested in
+`.github/workflows/plugins.yml` (currently 2.17, 2.18 and 2.22 as "latest"); keep them identical
+unless a rule only exists in some versions. A new ansible-core release needs a new file.
 They only hold rules that apply to modules shipped in the Ansible community package,
 not to this collection:
 

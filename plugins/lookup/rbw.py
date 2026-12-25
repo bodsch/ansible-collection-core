@@ -27,7 +27,7 @@ DOCUMENTATION = """
 lookup: rbw
 author:
   - Bodo 'bodsch' (@bodsch)
-version_added: "1.0.0"
+version_added: "2.8.0"
 short_description: Read secrets from Vaultwarden via the rbw CLI
 description:
   - This lookup plugin retrieves entries from Vaultwarden using the 'rbw' CLI client.

@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python
 # -*- coding: utf-8 -*-
 
 # (c) 2024-2026, Bodo Schulz <bodo@boone-schulz.de>

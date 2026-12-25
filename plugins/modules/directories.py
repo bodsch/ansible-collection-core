@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python
 # -*- coding: utf-8 -*-
 
 """
@@ -43,7 +43,7 @@ Dependencies
 
 :author: Bodo Schulz <me+ansible@bodsch.me>
 :license: Apache-2.0
-:version_added: 1.13.0
+:version_added: 2.13.0
 """
 
 # (c) 2025-2026, Bodo Schulz <bodo@boone-schulz.de>
@@ -63,7 +63,7 @@ from ansible.module_utils.basic import AnsibleModule
 DOCUMENTATION = r"""
 ---
 module: directories
-version_added: "1.13.0"
+version_added: "2.13.0"
 author:
   - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
 

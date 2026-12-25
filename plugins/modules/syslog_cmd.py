@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python
 # -*- coding: utf-8 -*-
 
 # (c) 2024-2026, Bodo Schulz <bodo@boone-schulz.de>
@@ -26,7 +26,7 @@ from ansible.module_utils.basic import AnsibleModule
 DOCUMENTATION = r"""
 ---
 module: syslog_cmd
-version_added: "1.1.3"
+version_added: "2.0.0"
 short_description: Run syslog-ng with arbitrary command-line parameters.
 author:
   - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"

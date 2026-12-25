@@ -115,7 +115,7 @@ from ansible_collections.bodsch.core.plugins.module_utils.cache.cache_valid impo
 
 ### `dns`
 
-- `dns_lookup(timeout=3, extern_resolver=[])`
+- `dns_lookup(timeout=3, dns_resolvers=None)`: A and AAAA records; without `dns_resolvers` the system resolvers are used, e.g. `'host.example.org' | bodsch.core.dns_lookup(dns_resolvers=['192.0.2.53'])`
 
 ### `python`
 

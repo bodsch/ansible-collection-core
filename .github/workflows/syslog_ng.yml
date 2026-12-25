@@ -64,7 +64,7 @@ jobs:
 
     steps:
       - name: check out the codebase.
-        uses: actions/checkout@v6.0.2
+        uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.event.workflow_run.head_branch }}
 
@@ -119,7 +119,7 @@ jobs:
 
     steps:
       - name: check out the codebase.
-        uses: actions/checkout@v6.0.2
+        uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.event.workflow_run.head_branch }}
 
@@ -175,7 +175,7 @@ jobs:
 
     steps:
       - name: check out the codebase.
-        uses: actions/checkout@v6.0.2
+        uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.event.workflow_run.head_branch }}
 

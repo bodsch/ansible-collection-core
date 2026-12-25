@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python
 # -*- coding: utf-8 -*-
 
 # (c) 2024-2026, Bodo Schulz <bodo@boone-schulz.de>
@@ -9,9 +9,11 @@ from __future__ import absolute_import, division, print_function
 
 import os
 
-from ansible.module_utils.basic import AnsibleModule
+from ansible.module_utils.basic import AnsibleModule, missing_required_lib
 from ansible.module_utils.common.text.converters import to_native
 from ansible_collections.bodsch.core.plugins.module_utils.crypto_utils import (
+    CRYPTOGRAPHY_IMPORT_ERROR,
+    HAS_CRYPTOGRAPHY,
     OpenSSLObjectError,
     get_crl_info,
     get_relative_time_option,
@@ -24,7 +26,7 @@ DOCUMENTATION = r"""
 ---
 module: openvpn_crl
 short_description: Manage and inspect an OpenVPN certificate revocation list.
-version_added: "1.1.3"
+version_added: "2.0.0"
 author:
   - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
 
@@ -419,6 +421,10 @@ def main():
         argument_spec=args,
         supports_check_mode=False,
     )
+
+    # Only reading the CRL (state=status) parses it; renew goes through Easy-RSA.
+    if module.params["state"] == "status" and not HAS_CRYPTOGRAPHY:
+        module.fail_json(msg=missing_required_lib("cryptography"), exception=CRYPTOGRAPHY_IMPORT_ERROR)
 
     o = OpenVPNCrl(module)
     result = o.run()

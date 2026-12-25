@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python
 # -*- coding: utf-8 -*-
 
 # (c) 2024-2026, Bodo Schulz <bodo@boone-schulz.de>
@@ -32,7 +32,7 @@ from ansible_collections.bodsch.core.plugins.module_utils.file import chmod, rem
 DOCUMENTATION = r"""
 ---
 module: facts
-version_added: "1.0.10"
+version_added: "1.0.0"
 author:
   - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
 

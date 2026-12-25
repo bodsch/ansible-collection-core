@@ -1,5 +1,3 @@
-#!/usr/bin/python3
-
 # (c) 2022-2024, Bodo Schulz <bodo@boone-schulz.de>
 
 from __future__ import annotations

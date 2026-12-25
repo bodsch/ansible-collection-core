@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python
 # -*- coding: utf-8 -*-
 
 # (c) 2024-2026, Bodo Schulz <bodo@boone-schulz.de>
@@ -31,7 +31,7 @@ DOCUMENTATION = r"""
 ---
 module: openvpn_ovpn
 short_description: Create or remove an inline OpenVPN client configuration (.ovpn) from Easy-RSA client credentials
-version_added: "1.1.3"
+version_added: "2.0.0"
 author:
   - Bodo Schulz (@bodsch) <me+ansible@bodsch.me>
 

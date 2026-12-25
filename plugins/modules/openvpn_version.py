@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python
 # -*- coding: utf-8 -*-
 
 # (c) 2024-2026, Bodo Schulz <bodo@boone-schulz.de>
@@ -25,7 +25,7 @@ DOCUMENTATION = r"""
 ---
 module: openvpn_version
 short_description: Read the installed OpenVPN version
-version_added: "1.1.3"
+version_added: "2.0.0"
 author:
   - Bodo Schulz (@bodsch) <me+ansible@bodsch.me>
 

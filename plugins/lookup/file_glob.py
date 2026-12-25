@@ -1,4 +1,3 @@
-#!/usr/bin/python3
 # -*- coding: utf-8 -*-
 
 # (c) 2012, Michael DeHaan <michael.dehaan@gmail.com>
@@ -22,7 +21,7 @@ __metaclass__ = type
 DOCUMENTATION = """
     name: fileglob
     author: Bodo Schulz
-    version_added: "1.0.4"
+    version_added: "1.0.0"
     short_description: list files matching a pattern
     description:
         - Find all files in a directory tree that match a pattern (recursively).
@@ -36,7 +35,7 @@ DOCUMENTATION = """
         description: A list of additional directories to be searched.
         type: list
         default: []
-        version_added: "1.0.4"
+        version_added: "1.0.0"
     notes:
       - Patterns are only supported on files, not directory/paths.
       - Matching is against local system files on the Ansible controller.

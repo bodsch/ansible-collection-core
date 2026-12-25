@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python
 # -*- coding: utf-8 -*-
 
 # (c) 2023-2026, Bodo Schulz <bodo@boone-schulz.de>
@@ -84,7 +84,7 @@ options:
     type: list
     elements: str
     required: false
-    version_added: "2.2.4"
+    version_added: "2.2.0"
 
 notes:
   - This module does not support check mode.

@@ -1,7 +1,17 @@
 # -*- coding: utf-8 -*-
 
+"""
+Helpers for certificates and CRLs, modelled on community.crypto.
+
+community.crypto no longer offers these functions (get_crl_info,
+get_relative_time_option, CertificateInfoRetrieval, ...), but the OpenVPN
+modules of this collection and bodsch.certs need them. Keep the public API
+and the return values stable.
+"""
+
 from __future__ import annotations
 
+import traceback
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Union
@@ -9,12 +19,17 @@ from typing import Any, Dict, List, Optional, Union
 try:
     from cryptography import x509
     from cryptography.hazmat.backends import default_backend
-    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.x509.oid import ExtensionOID
-except ImportError as exc:  # pragma: no cover
-    raise RuntimeError(
-        "The 'cryptography' Python library is required to use crypto_utils"
-    ) from exc
+except ImportError:
+    # Modules decide themselves whether they need it:
+    #   if not HAS_CRYPTOGRAPHY:
+    #       module.fail_json(msg=missing_required_lib("cryptography"), exception=CRYPTOGRAPHY_IMPORT_ERROR)
+    HAS_CRYPTOGRAPHY = False
+    CRYPTOGRAPHY_IMPORT_ERROR = traceback.format_exc()
+else:
+    HAS_CRYPTOGRAPHY = True
+    CRYPTOGRAPHY_IMPORT_ERROR = None
 
 
 class OpenSSLObjectError(Exception):
@@ -23,6 +38,14 @@ class OpenSSLObjectError(Exception):
     """
 
     pass
+
+
+def _require_cryptography() -> None:
+    """Raise OpenSSLObjectError if the cryptography library is not available."""
+    if not HAS_CRYPTOGRAPHY:
+        raise OpenSSLObjectError(
+            "The 'cryptography' Python library is required to parse certificates and CRLs"
+        )
 
 
 # ======================================================================
@@ -40,6 +63,20 @@ def _to_utc_naive(dt: datetime) -> datetime:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=None)
     return dt.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _utc_attribute(obj: Any, name: str) -> Optional[datetime]:
+    """
+    Read a timestamp property from a cryptography object.
+
+    cryptography >= 42 offers timezone-aware ``<name>_utc`` and deprecates the
+    naive ``<name>``; older versions (Debian 12: 38, Ubuntu 22.04: 3.4.8) only
+    have the naive one. Both describe the same instant in UTC.
+    """
+    utc_name = f"{name}_utc"
+    if hasattr(obj, utc_name):
+        return getattr(obj, utc_name)
+    return getattr(obj, name, None)
 
 
 def _format_asn1_time(dt: Optional[datetime]) -> Optional[str]:
@@ -168,7 +205,7 @@ def get_relative_time_option(
 
         if now is None:
             # wir rechnen intern in UTC
-            now = datetime.utcnow().replace(tzinfo=timezone.utc)
+            now = datetime.now(timezone.utc)
 
         dt = now + sign * delta
 
@@ -229,6 +266,7 @@ def _load_crl_from_bytes(data: bytes) -> (x509.CertificateRevocationList, str):
 
     format: "pem" oder "der"
     """
+    _require_cryptography()
     if not isinstance(data, (bytes, bytearray)):
         raise OpenSSLObjectError("CRL data must be bytes")
 
@@ -269,17 +307,8 @@ def get_crl_info(
         digest = None
 
     # Zeitstempel
-    # cryptography hat je nach Version last_update(_utc)/next_update(_utc)
-    last_update_raw = getattr(
-        crl,
-        "last_update",
-        getattr(crl, "last_update_utc", None),
-    )
-    next_update_raw = getattr(
-        crl,
-        "next_update",
-        getattr(crl, "next_update_utc", None),
-    )
+    last_update_raw = _utc_attribute(crl, "last_update")
+    next_update_raw = _utc_attribute(crl, "next_update")
 
     last_update_asn1 = _format_asn1_time(last_update_raw) if last_update_raw else None
     next_update_asn1 = _format_asn1_time(next_update_raw) if next_update_raw else None
@@ -308,7 +337,7 @@ def get_crl_info(
         for r in crl:
             info = RevokedCertificateInfo(
                 serial_number=r.serial_number,
-                revocation_date=_format_asn1_time(r.revocation_date),
+                revocation_date=_format_asn1_time(_utc_attribute(r, "revocation_date")),
             )
 
             # Extensions auswerten (Reason, InvalidityDate, CertificateIssuer)
@@ -367,6 +396,7 @@ def _load_certificates(content: Union[bytes, bytearray, str]) -> List[x509.Certi
     """
     Lädt ein oder mehrere X.509-Zertifikate aus PEM oder DER.
     """
+    _require_cryptography()
     if isinstance(content, str):
         content_bytes = content.encode("utf-8")
     elif isinstance(content, (bytes, bytearray)):
@@ -453,6 +483,33 @@ def _compute_fingerprints(cert: x509.Certificate) -> Dict[str, str]:
         except Exception:
             continue
         result[name] = ":".join(f"{b:02x}" for b in fp_bytes)
+
+    return result
+
+
+def _compute_public_key_fingerprints(cert: x509.Certificate) -> Dict[str, str]:
+    """
+    Fingerprints of the certificate's public key, like community.crypto:
+    hash over the DER-encoded SubjectPublicKeyInfo, hex separated by ":".
+    They stay the same when a certificate is renewed with the same key.
+    """
+    spki = cert.public_key().public_bytes(
+        encoding=serialization.Encoding.DER,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    algorithms = [
+        ("sha1", hashes.SHA1()),
+        ("sha224", hashes.SHA224()),
+        ("sha256", hashes.SHA256()),
+        ("sha384", hashes.SHA384()),
+        ("sha512", hashes.SHA512()),
+    ]
+    result: Dict[str, str] = {}
+
+    for name, algo in algorithms:
+        digest = hashes.Hash(algo)
+        digest.update(spki)
+        result[name] = ":".join(f"{b:02x}" for b in digest.finalize())
 
     return result
 
@@ -562,21 +619,13 @@ class CertificateInfoRetrieval:
         cert = self._get_primary_cert()
 
         # Zeit
-        not_before_raw = getattr(
-            cert,
-            "not_valid_before",
-            getattr(cert, "not_valid_before_utc", None),
-        )
-        not_after_raw = getattr(
-            cert,
-            "not_valid_after",
-            getattr(cert, "not_valid_after_utc", None),
-        )
+        not_before_raw = _utc_attribute(cert, "not_valid_before")
+        not_after_raw = _utc_attribute(cert, "not_valid_after")
 
         not_before_asn1 = _format_asn1_time(not_before_raw) if not_before_raw else None
         not_after_asn1 = _format_asn1_time(not_after_raw) if not_after_raw else None
 
-        now_utc_naive = datetime.utcnow()
+        now_utc_naive = datetime.now(timezone.utc).replace(tzinfo=None)
         expired = False
         if not_after_raw is not None:
             expired = now_utc_naive > _to_utc_naive(not_after_raw)
@@ -591,19 +640,7 @@ class CertificateInfoRetrieval:
         # Fingerprints
         fingerprints = _compute_fingerprints(cert)
 
-        # Optional: Public-Key-Fingerprints, wenn du sie brauchst
-        public_key_fingerprints: Dict[str, str] = {}
-        try:
-            pk = cert.public_key()
-            der = pk.public_bytes(
-                encoding=x509.Encoding.DER,  # type: ignore[attr-defined]
-                format=x509.PublicFormat.SubjectPublicKeyInfo,  # type: ignore[attr-defined]
-            )
-            # kleines Re-Mapping, um _compute_fingerprints wiederzuverwenden
-            pk_cert = x509.load_der_x509_certificate(der, default_backend())
-            public_key_fingerprints = _compute_fingerprints(pk_cert)
-        except Exception:
-            public_key_fingerprints = {}
+        public_key_fingerprints = _compute_public_key_fingerprints(cert)
 
         # valid_at
         valid_at = self._compute_valid_at(not_before_raw, not_after_raw)

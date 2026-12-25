@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python
 # -*- coding: utf-8 -*-
 
 """
@@ -20,17 +20,26 @@ import collections
 import logging
 import os
 import re
+import traceback
 from typing import Any, Deque, Dict, List, Optional, Pattern, Tuple
 
-import dirsync
-from ansible.module_utils.basic import AnsibleModule
+from ansible.module_utils.basic import AnsibleModule, missing_required_lib
+
+try:
+    import dirsync
+except ImportError:
+    HAS_DIRSYNC = False
+    DIRSYNC_IMPORT_ERROR = traceback.format_exc()
+else:
+    HAS_DIRSYNC = True
+    DIRSYNC_IMPORT_ERROR = None
 
 # ---------------------------------------------------------------------------------------
 
 DOCUMENTATION = r"""
 ---
 module: sync_directory
-version_added: "1.1.3"
+version_added: "1.1.0"
 author:
   - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
 
@@ -461,6 +470,9 @@ def main() -> None:
         argument_spec=args,
         supports_check_mode=True,
     )
+
+    if not HAS_DIRSYNC:
+        module.fail_json(msg=missing_required_lib("dirsync"), exception=DIRSYNC_IMPORT_ERROR)
 
     module_wrapper = Sync(module)
     result = module_wrapper.run()
