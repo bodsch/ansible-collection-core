@@ -22,9 +22,7 @@ from ansible_collections.bodsch.core.tests.unit.helpers import (
 LOOKUP_FILES = python_files("lookup")
 
 # relpath -> reason. xfail(strict=True): remove the entry once fixed.
-KNOWN_ISSUES = {
-    "plugins/lookup/file_glob.py": "DOCUMENTATION.name is 'fileglob' (the builtin's name), not 'file_glob'",
-}
+KNOWN_ISSUES: dict = {}
 
 
 def _params():

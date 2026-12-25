@@ -1,3 +1,6 @@
+plugins/lookup/file_glob.py validate-modules:import-before-documentation
+plugins/lookup/rbw.py validate-modules:import-before-documentation
+plugins/lookup/rbw.py validate-modules:missing-gplv3-license
 plugins/modules/account_defaults.py validate-modules:import-before-documentation
 plugins/modules/account_defaults.py validate-modules:missing-gplv3-license
 plugins/modules/apt_sources.py validate-modules:import-before-documentation

@@ -32,10 +32,22 @@ Tests for single plugins:
 | `plugins/modules/test_pip_requirements.py` | `pip_requirements`: file format, idempotency, restore of a deleted file, file modes (new 0644, existing kept), atomic write on failure, `state=absent` (with and without `requirements`), works without jinja2. |
 | `plugins/modules/test_sync_directory.py` | `sync_directory` fails with an install hint when `dirsync` is missing. |
 | `plugins/modules/test_openvpn_crl.py` | `openvpn_crl`: `state=status` needs `cryptography` and says so; `renew` works without it. |
+| `plugins/modules/test_directories.py` | `directories`: `~` and environment variables in `base_path` and `paths[].path` are expanded (argspec `type=path`), second run unchanged. |
+| `plugins/modules/test_openvpn_certificates.py` | `openvpn` (`create_user`) and `openvpn_ovpn` (`present`): broken or missing client certificate ends in `fail_json` with the file name and writes nothing; a valid certificate is inlined; `genkey` command per distribution. |
+| `plugins/module_utils/test_diff.py` | `SideBySide`: line numbers and `-`/`+` placeholders, dict input as JSON, rows stay aligned when only one side wraps, width, titles, `diff_between_files`. |
+| `plugins/module_utils/test_directory.py` | `directory`: `create_directory` (modes as string or int, owner or group alone, root as owner), `fix_ownership` (defaults change nothing, invalid mode is reported, no `print`), `create_directory_tree`. Only `os.chown` is faked. |
+| `plugins/module_utils/test_pem.py` | `pem`: certificate blocks in order, text around them ignored, malformed blocks raise `ValueError`, `first_certificate()` names the file. |
 | `plugins/module_utils/test_atomic_file.py` | `AtomicFileWriter` (also used by bodsch.systemd): staging in the destination directory, modes, symlinks, umask, cleanup after exceptions, fsync and replace failures. |
 | `plugins/module_utils/test_crypto_utils.py` | `crypto_utils`: imports and time helpers without `cryptography`, clear errors when parsing needs it, CRL and certificate info, no deprecated time API, public key fingerprints. |
 | `plugins/module_utils/test_dns_lookup.py` | `dns_lookup`: IPv4/IPv6 results, NXDOMAIN and other DNS errors as error results, explicit and system resolvers, behaviour without `dnspython`. Only the resolver transport is faked, with dnspython's own exceptions. |
 | `plugins/module_utils/test_template.py` | `template`: imports without jinja2, clear error and no file written without it, rendering with it. |
+| `plugins/filter/test_sshd.py` | `merge_lists`: user Host blocks first, remaining defaults after, arguments not changed, empty input (`{}` is the sshd role default), `AnsibleFilterError` for entries without `host`; `sshd_values` key mapping. |
+| `plugins/filter/test_mount_fstypes.py` | `fstypes`: fstype list in order, `None` as empty, missing `fstype` names mountpoint and source, `AnsibleFilterError` for invalid input. |
+| `plugins/filter/test_support_tls.py` | `support_tls` / `tls_directory`: complete and incomplete `ssl` sections, files in different directories, invalid input (same contract as in bodsch.certs). |
+| `plugins/filter/test_python.py` | `python_extra_args`: piped list kept, order kept and duplicates removed, `--break-system-packages` from 3.11, arguments not changed, `AnsibleFilterError` for invalid input. |
+| `plugins/filter/test_syslog_ng.py` | `syslog_network_definition`: keys before `ip` kept, `ip` first (positional host in destinations), value types, nested dicts; `verify_syslog_options`: `stats_freq` → `stats.freq` from 4.1, `stats` removed below, input not changed; `get_service`, `log_directories`. |
+| `plugins/filter/test_types.py` | `config_bool`: booleans become `true_as`/`false_as`, other values pass through unchanged; `string_to_list`. |
+| `plugins/filter/test_union_by.py` | `union_by`: defaults kept in order, replace by key, new entries appended, arguments not changed, `AnsibleFilterError` for invalid input. |
 | `plugins/filter/test_dns.py` | `dns_lookup` filter: `AnsibleFilterError` naming the filter (missing `dnspython`, invalid input), system resolvers by default, timeout strings. |
 
 Only plugin files committed to git are tested (`git ls-files`), so a local run sees
