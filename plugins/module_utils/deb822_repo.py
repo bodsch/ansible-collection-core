@@ -434,6 +434,15 @@ class Deb822RepoManager:
             msg=f"Unsupported key.method={method!r}. Use one of: none, download, deb."
         )
 
+    def _bin(self, name: str) -> str:
+        """
+        Absolute path of a required tool (apt-get, dpkg-deb, dpkg-query, gpg).
+
+        Fails the module with "Failed to find required executable" instead of a raw
+        "No such file or directory" from run_command.
+        """
+        return self._m.get_bin_path(name, True) or name
+
     def _dpkg_owns_path(self, path: str) -> Optional[str]:
         """
         Determine which dpkg package owns a given file path.
@@ -446,7 +455,7 @@ class Deb822RepoManager:
         """
         self._m.log(f"Deb822RepoManager::_dpkg_owns_path(path: {path})")
 
-        rc, out, _err = self._m.run_command(["dpkg-query", "-S", path], check_rc=False)
+        rc, out, _err = self._m.run_command([self._bin("dpkg-query"), "-S", path], check_rc=False)
         if rc != 0:
             return None
 
@@ -475,7 +484,7 @@ class Deb822RepoManager:
         self._m.log(f"Deb822RepoManager::_apt_remove_package(pkg_name: {pkg_name})")
 
         rc, out, err = self._m.run_command(
-            ["apt-get", "-y", "remove", pkg_name],
+            [self._bin("apt-get"), "-y", "remove", pkg_name],
             check_rc=False,
             environ_update={"DEBIAN_FRONTEND": "noninteractive"},
         )
@@ -670,7 +679,7 @@ class Deb822RepoManager:
                 )
 
             rc, out, err = self._m.run_command(
-                ["apt-get", "-y", "install", deb_path],
+                [self._bin("apt-get"), "-y", "install", deb_path],
                 check_rc=False,
                 environ_update={"DEBIAN_FRONTEND": "noninteractive"},
             )
@@ -1014,7 +1023,7 @@ class Deb822RepoManager:
             The module will call ``fail_json`` if gpg fails.
         """
         rc, out, err = self._m.run_command(
-            ["gpg", "--dearmor", "--yes", "--output", dst, src],
+            [self._bin("gpg"), "--dearmor", "--yes", "--output", dst, src],
             check_rc=False,
         )
         if rc != 0:
@@ -1032,7 +1041,7 @@ class Deb822RepoManager:
             The module will call ``fail_json`` if gpg fails or the output does not contain a public key.
         """
         rc, out, err = self._m.run_command(
-            ["gpg", "--show-keys", "--with-colons", path],
+            [self._bin("gpg"), "--show-keys", "--with-colons", path],
             check_rc=False,
         )
         if rc != 0:
@@ -1062,7 +1071,7 @@ class Deb822RepoManager:
         self._m.log(f"Deb822RepoManager::_dpkg_deb_fields(deb_path: {deb_path})")
 
         _cmd: List[str]
-        _cmd = ["dpkg-deb", "--field", deb_path, "Package", "Version"]
+        _cmd = [self._bin("dpkg-deb"), "--field", deb_path, "Package", "Version"]
 
         rc, out, err = self._m.run_command(
             _cmd,
@@ -1100,7 +1109,7 @@ class Deb822RepoManager:
         self._m.log(f"Deb822RepoManager::_dpkg_query_version(pkg_name: {pkg_name})")
 
         _cmd: List[str]
-        _cmd = ["dpkg-query", "--show", "-f=${Version}", pkg_name]
+        _cmd = [self._bin("dpkg-query"), "--show", "-f=${Version}", pkg_name]
 
         rc, out, err = self._m.run_command(
             _cmd,
@@ -1130,7 +1139,7 @@ class Deb822RepoManager:
         Raises:
             The module will call ``fail_json`` if no suitable keyring path can be determined.
         """
-        rc, out, err = self._m.run_command(["dpkg-deb", "-c", deb_path], check_rc=False)
+        rc, out, err = self._m.run_command([self._bin("dpkg-deb"), "-c", deb_path], check_rc=False)
         if rc != 0:
             self._m.fail_json(msg=f"dpkg-deb -c failed for {deb_path}: {err or out}")
 

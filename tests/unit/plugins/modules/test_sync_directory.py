@@ -150,3 +150,38 @@ def test_copy_errors_fail(dirs, monkeypatch):
     monkeypatch.setattr(dirsync.syncer.shutil, "copy2", copy2)
     result = sync(src, dst)
     assert result["failed"] is True and "errors in copying 1 files" in result["msg"]
+
+
+def test_check_mode_predicts_change(dirs):
+    """Check mode always said unchanged."""
+    src, dst = dirs
+    result = sync(src, dst, _ansible_check_mode=True)
+    assert result["changed"] is True and files(dst) == []
+    sync(src, dst)
+    assert sync(src, dst, _ansible_check_mode=True)["changed"] is False
+
+
+def test_check_mode_sees_updates_purges_and_filters(dirs):
+    import os
+    src, dst = dirs
+    sync(src, dst, exclude_pattern=[r"\.log$"])
+    # excluded file only: still unchanged
+    assert sync(src, dst, exclude_pattern=[r"\.log$"], _ansible_check_mode=True)["changed"] is False
+
+    (src / "a.conf").write_text("new")
+    st = os.stat(dst / "a.conf")
+    os.utime(src / "a.conf", (st.st_atime + 10, st.st_mtime + 10))
+    assert sync(src, dst, exclude_pattern=[r"\.log$"], _ansible_check_mode=True)["changed"] is True
+    sync(src, dst, exclude_pattern=[r"\.log$"])
+
+    (dst / "stale").write_text("x")
+    assert sync(src, dst, exclude_pattern=[r"\.log$"], _ansible_check_mode=True)["changed"] is False
+    result = sync(src, dst, exclude_pattern=[r"\.log$"], arguments={"purge": True}, _ansible_check_mode=True)
+    assert result["changed"] is True and (dst / "stale").exists()
+
+
+def test_check_mode_missing_destination(dirs):
+    src, dst = dirs
+    assert sync(src, dst / "new", arguments={"create": True}, _ansible_check_mode=True)["changed"] is True
+    assert not (dst / "new").exists()
+    assert sync(src, dst / "new", _ansible_check_mode=True)["failed"] is True

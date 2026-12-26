@@ -120,6 +120,8 @@ RETURN = r"""
 stat:
   description:
     - List of file status results, one entry per requested path.
+    - For existing paths C(isreg), C(isdir) and C(islnk) tell the file type; C(islnk) is only
+      C(true) without O(follow) (with O(follow) the target is described).
   returned: always
   type: list
   elements: dict
@@ -130,6 +132,9 @@ stat:
       uid: 0
       gid: 0
       size: 2480
+      isreg: true
+      isdir: false
+      islnk: false
       checksum: "4f1c9e3c2d1a8b7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e"
       checksum_algorithm: sha256
     - path: /does/not/exist
@@ -157,6 +162,9 @@ class StatEntry(TypedDict, total=False):
     uid: int
     gid: int
     size: int
+    isreg: bool
+    isdir: bool
+    islnk: bool
     checksum: str
     checksum_algorithm: str
     error: str
@@ -192,6 +200,9 @@ def format_output(path: str, exists: bool, st: Optional[os.stat_result]) -> Stat
     output["uid"] = st.st_uid
     output["gid"] = st.st_gid
     output["size"] = st.st_size
+    output["isreg"] = stat.S_ISREG(st.st_mode)
+    output["isdir"] = stat.S_ISDIR(st.st_mode)
+    output["islnk"] = stat.S_ISLNK(st.st_mode)
 
     return output
 

@@ -107,7 +107,7 @@ def test_mode_is_corrected_and_per_path_override(home):
 
 
 @pytest.mark.parametrize("args, error", [
-    ({"mode": "u+rwx"}, "Invalid mode"),
+    ({"mode": "u+rwz"}, "Invalid mode"),  # u+rwx is valid since symbolic modes are supported
     ({"owner": "no-such-user-bodsch"}, "does not exist"),
 ])
 def test_invalid_input_fails(home, args, error):
@@ -128,3 +128,43 @@ def test_unquoted_yaml_octal_mode(home):
     assert not result.failed, result.result
     assert (mode_of(home / "a"), mode_of(home / "b")) == (0o644, 0o750)
     assert [d["mode"] for d in result.result["directories"]] == ["0644", "0750"]
+
+
+def omode(path):
+    return oct(os.stat(path).st_mode & 0o7777)
+
+
+@pytest.mark.parametrize("symbolic, start, expected", [
+    ("u=rwx,g=rx,o=", 0o777, 0o750),
+    ("g+w", 0o755, 0o775),
+    ("o-rwx", 0o755, 0o750),
+    ("u=rwx,g=rx,o=rx", 0o700, 0o755),
+])
+def test_symbolic_mode(home, symbolic, start, expected):
+    """Symbolic modes like in ansible.builtin.file failed with "invalid literal for int() with base 8"."""
+    (home / "data").mkdir()
+    os.chmod(home / "data", start)
+    first = run(home, mode=symbolic)
+    assert not first.failed, first.result
+    assert first.result["changed"] is True and omode(home / "data") == oct(expected)
+    assert run(home, mode=symbolic).result["changed"] is False
+
+
+def test_symbolic_mode_for_a_new_directory(home):
+    result = run(home, mode="u=rwx,g=rx,o=")
+    assert not result.failed and omode(home / "data") == oct(0o750)
+    assert result.result["directories"][0]["mode"] == "0750"
+
+
+def test_symbolic_mode_check_mode(home):
+    (home / "data").mkdir()
+    os.chmod(home / "data", 0o755)
+    assert run(home, mode="u=rwx,g=rx,o=rx", check_mode=True).result["changed"] is False
+    assert run(home, mode="g+w", check_mode=True).result["changed"] is True
+    assert omode(home / "data") == oct(0o755)
+
+
+def test_invalid_symbolic_mode_fails(home):
+    result = run(home, mode="u=rwz")
+    assert result.failed and "u=rwz" in result.result["msg"]
+    assert not (home / "data").exists()

@@ -45,10 +45,10 @@ class Cache:
         self.txt = os.path.join(self.dir, "app.txt")
         self.checksum = os.path.join(self.dir, "app.checksum")
 
-    def run(self, state="present", requirements=None):
+    def run(self, state="present", requirements=None, check_mode=False):
         module = importlib.import_module(MODULE)
         params = {"state": state, "name": "app", "requirements": REQS if requirements is None else requirements}
-        obj = module.PipRequirements(FakeModule(params))
+        obj = module.PipRequirements(FakeModule(params, check_mode=check_mode))
         obj.cache_directory = self.dir
         obj.requirements_file_name = self.txt
         obj.checksum_file_name = self.checksum
@@ -252,3 +252,47 @@ def test_unsafe_name_is_rejected(name):
     module = importlib.import_module(MODULE)
     with pytest.raises(SystemExit, match="invalid name"):
         module.PipRequirements(FakeModule({"state": "absent", "name": name, "requirements": None}))
+
+
+def test_check_mode_predicts_without_writing(cache):
+    result = cache.run(check_mode=True)
+    assert result["changed"] is True
+    assert not os.path.exists(cache.dir)
+
+    cache.run()
+    assert cache.run(check_mode=True)["changed"] is False
+    assert cache.run(requirements=[{"name": "other"}], check_mode=True)["changed"] is True
+    assert "other" not in cache.content()
+
+
+def test_check_mode_absent_keeps_the_files(cache):
+    cache.run()
+    assert cache.run(state="absent", check_mode=True)["changed"] is True
+    assert os.path.exists(cache.txt) and os.path.exists(cache.checksum)
+
+
+def test_main_supports_check_mode(monkeypatch, tmp_path):
+    """The module was skipped with --check."""
+    module = importlib.import_module(MODULE)
+    monkeypatch.setattr(module.PipRequirements, "run", lambda self: {"changed": True})
+    result = run_module_main(module, {"name": "app", "requirements": REQS, "_ansible_check_mode": True})
+    assert result.result.get("skipped") is not True and result.result["changed"] is True
+
+
+@pytest.mark.parametrize("entry, error", [
+    ({"name": "docker", "compare_direction": "=>", "version": "6.0"}, "compare_direction"),
+    ({"name": "requests", "versions": [">= 2.28", "2.30"]}, "versions"),
+    ({"name": "requests", "versions": ["latest"]}, "versions"),
+])
+def test_invalid_specifiers_fail(cache, entry, error):
+    """An invalid compare_direction became "==" and invalid versions entries were dropped silently
+    (all dropped: the package was written without any version)."""
+    with pytest.raises(SystemExit, match=error):
+        cache.run(requirements=[entry])
+    assert not os.path.exists(cache.txt)
+
+
+def test_valid_specifiers_are_written(cache):
+    cache.run(requirements=[{"name": "docker", "compare_direction": "~=", "version": "6.0"},
+                            {"name": "requests", "versions": [">= 2.28", "!= 2.29"]}])
+    assert _requirement_lines(cache.content()) == ["docker ~= 6.0", "requests >= 2.28, != 2.29"]

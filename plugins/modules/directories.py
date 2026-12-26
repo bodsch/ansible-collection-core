@@ -91,7 +91,10 @@ options:
     type: str
   mode:
     description:
-      - Default octal permission mode for all directories, e.g. C("0755").
+      - Default permission mode for all directories, octal (C("0755")) or symbolic
+        (C("u=rwx,g=rx,o="), C("g+w")) as in M(ansible.builtin.file).
+      - A symbolic mode is applied to the current mode of each directory; for a new directory
+        to C(0755).
       - As with M(ansible.builtin.file), an unquoted YAML number such as C(0755) is read by YAML as an
         octal number and works too; a quoted string is the safer form.
     type: raw
@@ -320,9 +323,36 @@ class Directories:
             if not 0 <= mode_str <= 0o7777:
                 raise ValueError(f"Invalid mode '{mode_str}': out of range")
             return mode_str
+        if self._is_symbolic(mode_str):
+            # resolved per directory against its current mode (see _resolve_mode);
+            # validate the syntax here, before anything is changed.
+            self._resolve_mode(mode_str, stat_module.S_IFDIR | 0o755)
+            return None
         try:
             return int(str(mode_str), 8)
         except (ValueError, TypeError) as exc:
+            raise ValueError(f"Invalid mode '{mode_str}': {exc}") from exc
+
+    @staticmethod
+    def _is_symbolic(mode_str: Any) -> bool:
+        """True for a symbolic mode such as C(u=rwx,g=rx) or C(g+w)."""
+        return isinstance(mode_str, str) and not mode_str.strip().isdigit()
+
+    def _resolve_mode(self, mode_str: str, st_mode: int) -> int:
+        """
+        Apply a symbolic mode to ``st_mode`` the way M(ansible.builtin.file) does.
+
+        Raises:
+            ValueError: If the symbolic mode is invalid.
+        """
+        class _Stat:  # _symbolic_mode_to_octal() only reads st_mode
+            pass
+
+        current = _Stat()
+        current.st_mode = st_mode
+        try:
+            return self.module._symbolic_mode_to_octal(current, mode_str)
+        except ValueError as exc:
             raise ValueError(f"Invalid mode '{mode_str}': {exc}") from exc
 
     def _resolve_path(self, base_path: str, path: str) -> str:
@@ -483,6 +513,7 @@ class Directories:
         attrs_changed = False
 
         mode_int = self._parse_mode(mode_str) if mode_str else None
+        symbolic = bool(mode_str) and mode_int is None
         uid = self._lookup_uid(owner) if owner else None
         gid = self._lookup_gid(group) if group else None
 
@@ -499,6 +530,9 @@ class Directories:
         if os.path.exists(abs_path):
             # Compare with the real state, in check mode too; only the writes are skipped.
             current = os.stat(abs_path)
+
+            if symbolic:
+                mode_int = self._resolve_mode(mode_str, current.st_mode)
 
             needs_chown = (uid is not None and current.st_uid != uid) or (
                 gid is not None and current.st_gid != gid
@@ -523,7 +557,8 @@ class Directories:
             "changed": created or attrs_changed,
             "owner": owner,
             "group": group,
-            "mode": f"{mode_int:04o}" if isinstance(mode_str, int) else mode_str,
+            "mode": f"{mode_int:04o}" if (isinstance(mode_str, int) or symbolic) and mode_int is not None
+            else mode_str,
         }
 
 

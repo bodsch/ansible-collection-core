@@ -32,7 +32,8 @@ author:
 
 description:
   - Executes C(openvpn --version) on the target host.
-  - Parses the semantic version (C(X.Y.Z)) from the output.
+  - Parses the version (C(X.Y.Z), or C(X.Y_<suffix>) for pre-releases and git builds such as
+    C(2.7_rc2)) from the output.
   - Returns the full stdout and stdout_lines for troubleshooting.
 
 options: {}
@@ -73,7 +74,8 @@ EXAMPLES = r"""
 RETURN = r"""
 version:
   description:
-    - Parsed OpenVPN version (C(X.Y.Z)) if found, otherwise C(unknown).
+    - Parsed OpenVPN version (C(X.Y.Z), or e.g. C(2.7_rc2) for a pre-release) if found,
+      otherwise C(unknown).
   returned: always
   type: str
   sample: "2.6.8"
@@ -154,7 +156,8 @@ class OpenVPN(object):
 
         if "OpenVPN" in out:
             pattern = re.compile(
-                r"OpenVPN (?P<version>[0-9]+\.[0-9]+\.[0-9]+).*", re.MULTILINE
+                # X.Y.Z releases, and pre-releases / git builds such as 2.7_rc2 or 2.6_git
+                r"OpenVPN (?P<version>[0-9]+\.[0-9]+(?:\.[0-9]+|_[0-9A-Za-z]+)).*", re.MULTILINE
             )
             found = re.search(pattern, out.rstrip())
 
@@ -172,7 +175,7 @@ class OpenVPN(object):
         )
         if _failed:
             # Without msg Ansible only reports "Module failed: Unknown error."
-            result["msg"] = f"Could not find a version (X.Y.Z) in the output of '{self._openvpn} --version'."
+            result["msg"] = f"Could not find a version in the output of '{self._openvpn} --version'."
         return result
 
     def _exec(self, commands):

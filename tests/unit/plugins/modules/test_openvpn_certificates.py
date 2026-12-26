@@ -102,30 +102,26 @@ def test_valid_certificate_is_inlined(pki, monkeypatch, name):
 
 
 @pytest.mark.parametrize(
-    "dist_id, version, expected",
+    "version_out, expected",
     [
-        ("debian", "12", ["/usr/bin/openvpn", "--genkey", "secret"]),
-        ("ubuntu", "24.04", ["/usr/bin/openvpn", "--genkey", "secret"]),
-        ("ubuntu", "20.04", ["/usr/bin/openvpn", "--genkey", "--secret"]),  # OpenVPN 2.5.5
+        ("OpenVPN 2.6.3 x86_64-pc-linux-gnu", ["/usr/bin/openvpn", "--genkey", "secret"]),   # Debian 12
+        ("OpenVPN 2.6.9 x86_64-pc-linux-gnu", ["/usr/bin/openvpn", "--genkey", "secret"]),   # Ubuntu 24.04
+        ("OpenVPN 2.4.7 x86_64-pc-linux-gnu", ["/usr/bin/openvpn", "--genkey", "--secret"]),  # Ubuntu 20.04
     ],
 )
-def test_genkey_command(tmp_path, monkeypatch, dist_id, version, expected):
-    """genkey picks the syntax by distribution without the deprecated distro.linux_distribution()."""
+def test_genkey_command(tmp_path, monkeypatch, version_out, expected):
+    """genkey picks the syntax by the OpenVPN version (< 2.5 needs --secret), not by distribution."""
     module = importlib.import_module("ansible_collections.bodsch.core.plugins.modules.openvpn")
     commands = []
 
     def run_command(self, cmd, *args, **kwargs):
+        if "--version" in cmd:
+            return 0, version_out, ""
         commands.append(cmd)
         return 0, "", ""
 
-    def deprecated(*args, **kwargs):
-        raise AssertionError("distro.linux_distribution() is deprecated")
-
     monkeypatch.setattr(basic.AnsibleModule, "get_bin_path", lambda self, name, *a, **kw: f"/usr/bin/{name}")
     monkeypatch.setattr(basic.AnsibleModule, "run_command", run_command)
-    monkeypatch.setattr(module.distro, "linux_distribution", deprecated, raising=False)
-    monkeypatch.setattr(module.distro, "id", lambda: dist_id)
-    monkeypatch.setattr(module.distro, "version", lambda *a, **kw: version)
 
     secret = tmp_path / "ta.key"
     secret.write_text("")

@@ -79,3 +79,12 @@ def test_home_is_expanded(tree, monkeypatch):
     monkeypatch.setenv("HOME", str(tree))
     result = run(file_list=["~/file"])
     assert result.result["stat"][0]["exists"] is True
+
+
+def test_file_type_flags(tree):
+    """There was no way to tell a directory from a file or a symlink."""
+    entries = run(file_list=[str(tree / "file"), str(tree / "dir"), str(tree / "link")]).result["stat"]
+    flags = [(e["isreg"], e["isdir"], e["islnk"]) for e in entries]
+    assert flags == [(True, False, False), (False, True, False), (False, False, True)]
+    followed = run(file_list=[str(tree / "link")], follow=True).result["stat"][0]
+    assert (followed["isreg"], followed["islnk"]) == (True, False)

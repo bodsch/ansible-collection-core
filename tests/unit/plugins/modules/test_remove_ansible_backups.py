@@ -13,7 +13,7 @@ from __future__ import annotations
 import importlib
 
 
-from ansible_collections.bodsch.core.tests.unit.helpers import run_module_main
+from ansible_collections.bodsch.core.tests.unit.helpers import run_module_main, deprecations
 
 MODULE = "ansible_collections.bodsch.core.plugins.modules.remove_ansible_backups"
 
@@ -108,3 +108,16 @@ def test_remove_error_is_reported(tmp_path):
     assert result.failed and "b.1.2026-01-01@00:00:00~" in result.result["msg"]
     assert result.result["changed"] is True  # a.1 was removed
     assert not (tmp_path / "a.1.2026-01-01@00:00:00~").exists()
+
+
+def test_removed_is_always_a_dict(tmp_path):
+    """removed was the text "no backups found" or a dict, depending on the outcome."""
+    result = run(path=str(tmp_path))
+    assert result.result["removed"] == {} and result.result["msg"] == "No backups to remove."
+
+
+def test_verbose_is_deprecated(tmp_path, monkeypatch):
+    """verbose has no effect; passing it now warns that it will be removed."""
+    recorded = deprecations(monkeypatch)
+    run(path=str(tmp_path), verbose=True)
+    assert any("verbose" in str(d) for d in recorded())

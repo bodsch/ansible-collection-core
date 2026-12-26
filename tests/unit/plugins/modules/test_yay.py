@@ -86,7 +86,8 @@ def test_latest_upgrades_only_requested(system):
 def test_absent(system):
     result = run(name=["openvpn", "nosuchpkg"], state="absent")
     assert result["changed"] is True and result["packages"] == ["openvpn"]
-    assert changes(system)[0][:2] == ["/usr/bin/yay", "--remove"]
+    # no --cascade: packages that depend on openvpn must not be removed silently
+    assert changes(system)[0] == ["/usr/bin/yay", "--remove", "--recursive", "--noconfirm", "openvpn"]
 
 
 def test_absent_not_installed(system):

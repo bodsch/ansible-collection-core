@@ -39,7 +39,7 @@ author:
 description:
   - Creates an inline OpenVPN client configuration file (C(.ovpn)) containing embedded client key and certificate.
   - The client key and certificate are read from an Easy-RSA PKI structure (C(pki/private/<user>.key) and C(pki/issued/<user>.crt)).
-  - Uses a Jinja2 template file (C(/etc/openvpn/client.ovpn.template)) to render the final config.
+  - Uses a Jinja2 template file (O(template)) to render the final config.
   - Renders the configuration on every run and rewrites the C(.ovpn) only if its content differs
     (renewed certificate, changed template or manual edits).
   - Still writes a SHA256 checksum sidecar file (C(.<user>.ovpn.sha256)) for compatibility.
@@ -92,9 +92,16 @@ options:
     type: path
     required: false
 
+  template:
+    description:
+      - Jinja2 template for the client configuration; it gets the variables C(key) and C(cert).
+      - A relative path is relative to O(chdir).
+    type: path
+    default: /etc/openvpn/client.ovpn.template
+    version_added: "2.15.0"
+
 notes:
   - Check mode is not supported.
-  - The template path is currently fixed to C(/etc/openvpn/client.ovpn.template).
   - The module expects an Easy-RSA PKI layout under the (optional) C(chdir) working directory.
   - File permissions for the generated C(.ovpn) are set to C(0600).
 
@@ -205,6 +212,7 @@ class OpenVPNOvpn(object):
 
         self._chdir = module.params.get("chdir", None)
         self._creates = module.params.get("creates", None)
+        self._template = module.params.get("template")
 
         # The module only reads PKI files: neither openvpn nor easyrsa is executed.
         name = self._username or ""
@@ -285,9 +293,11 @@ class OpenVPNOvpn(object):
         except ValueError as exc:
             self.module.fail_json(msg=f"invalid client certificate: {exc}")
 
-        tpl = "/etc/openvpn/client.ovpn.template"
-        with open(tpl) as file_:
-            tm = Template(file_.read())
+        try:
+            with open(self._template) as file_:
+                tm = Template(file_.read())
+        except OSError as exc:
+            self.module.fail_json(msg=f"cannot read the template {self._template}: {exc.strerror}")
 
         d = tm.render(key=k_data, cert=cert)
 
@@ -400,6 +410,7 @@ def main():
             destination_directory=dict(required=True, type="path"),
             chdir=dict(required=False, type="path"),
             creates=dict(required=False, type="path"),
+            template=dict(required=False, type="path", default="/etc/openvpn/client.ovpn.template"),
         ),
         supports_check_mode=False,
     )

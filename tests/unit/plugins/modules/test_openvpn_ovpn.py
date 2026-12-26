@@ -158,3 +158,17 @@ def test_changed_template_and_manual_edits_are_corrected(pki):
 
     ovpn.write_text("edited")
     assert run(pki).result["changed"] is True and ovpn.read_text().startswith("remote")
+
+
+def test_template_option(pki):
+    """The template path was fixed to /etc/openvpn/client.ovpn.template."""
+    own = pki / "own.template"
+    own.write_text("# own\n<key>\n{{ key }}\n</key>\n")
+    result = run(pki, template=str(own))
+    assert result.result["changed"] is True
+    assert (pki / "out" / "alice.ovpn").read_text().startswith("# own")
+
+
+def test_missing_template_is_reported(pki):
+    result = run(pki, template=str(pki / "missing.template"))
+    assert result.failed and "missing.template" in result.result["msg"]

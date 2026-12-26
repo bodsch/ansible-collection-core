@@ -48,6 +48,7 @@ class AptModule(FakeModule):
         os.replace(src, dest)
 
     def run_command(self, cmd, check_rc=False, **kwargs):
+        cmd = [os.path.basename(cmd[0])] + list(cmd[1:])  # tools come from get_bin_path
         self.commands.append(cmd)
         if cmd[:2] == ["dpkg-deb", "--field"]:
             if not os.path.isfile(cmd[2]):
@@ -317,3 +318,11 @@ def test_keyring_in_deb_prefers_gpg(tmp_path):
            "-rw-r--r-- root/root 1200 2024-01-01 00:00 ./usr/share/keyrings/example.gpg\n")
     mng = Deb822RepoManager(OutputModule(tmp_path, out))
     assert mng._find_keyring_path_in_deb("x.deb") == "/usr/share/keyrings/example.gpg"
+
+
+def test_missing_tool_is_reported(tmp_path):
+    """apt-get & co. were called by name: a missing tool ended in a raw "No such file or directory"."""
+    module = AptModule(tmp_path)
+    module.get_bin_path = lambda name, required=False: module.fail_json(msg=f"Failed to find required executable \"{name}\"")
+    with pytest.raises(Failed, match="dpkg-query"):
+        Deb822RepoManager(module)._dpkg_owns_path("/etc/apt/keyrings/x.gpg")

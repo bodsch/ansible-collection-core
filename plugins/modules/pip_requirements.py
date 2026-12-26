@@ -37,7 +37,7 @@ description:
 attributes:
   check_mode:
     description: Can run in check_mode and return changed status prediction without modifying target.
-    support: none
+    support: full
   diff_mode:
     description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
     support: none
@@ -67,9 +67,9 @@ options:
       - A list with all python modules to install, one dictionary per module.
       - C(name) (required) is the package name.
       - C(version) pins one version; C(compare_direction) is one of
-        C(>=), C(<=), C(>), C(<), C(==), C(!=), C(~=), anything else falls back to C(==).
-      - C(versions) is a list of specifiers such as C(">= 2.28.0"); entries without a valid
-        operator are ignored.
+        C(>=), C(<=), C(>), C(<), C(==), C(!=), C(~=) (default C(==)); any other value fails.
+      - C(versions) is a list of specifiers such as C(">= 2.28.0"); an entry without a valid
+        operator fails.
       - C(url) installs from a direct reference (C(name @ url)).
       - Without C(version), C(versions) and C(url) only the name is written.
       - Required with I(state=present), ignored with I(state=absent).
@@ -181,7 +181,8 @@ class PipRequirements:
         if self.state == "absent":
             return self._remove()
 
-        create_directory(self.cache_directory)
+        if not self.module.check_mode:
+            create_directory(self.cache_directory)
 
         checksum = Checksum(self.module)
         changed, new_checksum, old_checksum = checksum.validate(
@@ -202,6 +203,10 @@ class PipRequirements:
         if not changed and os.path.isfile(self.requirements_file_name):
             return result
 
+        if self.module.check_mode:
+            result["changed"] = True
+            return result
+
         self._write_requirements(self.pip_requirements(self.requirements))
         checksum.write_checksum(self.checksum_file_name, new_checksum)
 
@@ -213,7 +218,8 @@ class PipRequirements:
         removed = False
         for path in (self.requirements_file_name, self.checksum_file_name):
             if os.path.exists(path):
-                os.remove(path)
+                if not self.module.check_mode:
+                    os.remove(path)
                 removed = True
 
         if removed:
@@ -252,19 +258,23 @@ class PipRequirements:
                 url = entry.get("url", None)
 
                 if isinstance(version, str):
-                    if compare_direction and compare_direction in valid_compare:
-                        version = f"{compare_direction} {version}"
-                    else:
-                        version = f"== {version}"
-
-                    result.append(f"{name} {version}")
+                    if compare_direction and compare_direction not in valid_compare:
+                        self.module.fail_json(
+                            msg=f"pip_requirements: {name}: invalid compare_direction "
+                            f"'{compare_direction}', use one of {', '.join(valid_compare)}."
+                        )
+                    result.append(f"{name} {compare_direction or '=='} {version}")
 
                 elif isinstance(versions, list) and len(versions) > 0:
-                    valid_versions = [
-                        x for x in versions if x.startswith(tuple(valid_compare))
+                    invalid = [
+                        x for x in versions if not str(x).strip().startswith(tuple(valid_compare))
                     ]
-                    versions = ", ".join(valid_versions)
-                    result.append(f"{name} {versions}")
+                    if invalid:
+                        self.module.fail_json(
+                            msg=f"pip_requirements: {name}: invalid versions entries {invalid}; "
+                            f"each needs an operator ({', '.join(valid_compare)})."
+                        )
+                    result.append(f"{name} {', '.join(versions)}")
 
                 elif isinstance(url, str):
                     result.append(f"{name} @ {url}")
@@ -300,7 +310,7 @@ def main():
     module = AnsibleModule(
         argument_spec=args,
         required_if=[("state", "present", ["requirements"])],
-        supports_check_mode=False,
+        supports_check_mode=True,
     )
 
     obj = PipRequirements(module)

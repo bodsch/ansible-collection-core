@@ -95,7 +95,9 @@ notes:
     C(become_user).
   - The build user must have the required tooling available, including permission
     to build and install packages with C(makepkg).
-  - Package removal internally uses C(sudo pacman --remove --cascade --recursive --noconfirm).
+  - Package removal internally uses C(sudo pacman --remove --recursive --noconfirm). Dependencies
+    no longer needed are removed too, packages that depend on the removed one are not. If there
+    are any, the removal fails and pacman names them.
   - When C(repository) is used, the repository is cloned into C($HOME/<name>) of
     the effective remote user and updated using C(git pull).
   - The module compares installed and upstream versions to avoid unnecessary rebuilds.
@@ -298,7 +300,8 @@ class Aur:
                 sudo_binary,
                 self.pacman_binary or "pacman",
                 "--remove",
-                "--cascade",
+                # no --cascade: packages depending on this one are not removed silently;
+                # pacman fails instead and names them.
                 "--recursive",
                 "--noconfirm",
                 self.name,

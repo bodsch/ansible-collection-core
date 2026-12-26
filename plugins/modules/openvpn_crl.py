@@ -55,8 +55,8 @@ attributes:
     platforms: posix
 notes:
   - Check mode is not supported.
-  - The O(force) parameter is currently reserved for compatibility and is not
-    used by the implementation.
+  - With C(state=renew), the CRL is only regenerated when it is missing, cannot be parsed,
+    or expires within O(renew_before_days) days, unless O(force=true).
 
 options:
   state:
@@ -106,10 +106,19 @@ options:
     type: int
     default: 10
 
+  renew_before_days:
+    description:
+      - With C(state=renew), regenerate the CRL when C(next_update) is at most this many days away.
+      - A CRL without C(next_update) never expires and is not regenerated (unless O(force=true)).
+      - Reading the current CRL needs the Python C(cryptography) library; without it the CRL is
+        always regenerated and a warning is shown.
+    type: int
+    default: 30
+    version_added: "2.15.0"
+
   force:
     description:
-      - Reserved for compatibility with existing playbooks.
-      - Currently not used by the module logic.
+      - With C(state=renew), regenerate the CRL even if it is not due.
     type: bool
     default: false
 """
@@ -258,6 +267,8 @@ class OpenVPNCrl:
         self.list_revoked_certificates = module.params.get("list_revoked_certificates")
         self.warn_for_expire = module.params.get("warn_for_expire")
         self.expire_in_days = module.params.get("expire_in_days")
+        self.renew_before_days = module.params.get("renew_before_days")
+        self.force = module.params.get("force")
 
         self.crl_file = f"{self.pki_dir}/crl.pem"
 
@@ -364,6 +375,11 @@ class OpenVPNCrl:
         """
         self.module.log("OpenVPNCrl::renew_crl()")
 
+        if not self.force:
+            due, reason = self._renewal_due()
+            if not due:
+                return dict(failed=False, changed=False, msg=reason)
+
         if self.working_dir:
             os.chdir(self.working_dir)
 
@@ -397,6 +413,46 @@ class OpenVPNCrl:
         if rc == 0:
             return dict(failed=False, changed=changed, msg=msg)
         return dict(failed=True, changed=False, msg=msg)
+
+    def _renewal_due(self):
+        """
+        Decide whether the CRL has to be regenerated.
+
+        Returns:
+            tuple: (due, reason). Due when the CRL is missing, unreadable, cannot be
+            parsed or expires within C(renew_before_days) days.
+        """
+        from datetime import datetime, timezone
+
+        try:
+            with open(self.crl_file, "rb") as f:
+                data = f.read()
+        except OSError:
+            return True, "CRL file is missing."
+        if not data:
+            return True, "CRL file is empty."
+
+        if not HAS_CRYPTOGRAPHY:
+            self.module.warn(
+                "The Python library cryptography is missing: cannot read the CRL, renewing it."
+            )
+            return True, "cryptography is missing."
+
+        try:
+            crl_info = get_crl_info(self.module, data, list_revoked_certificates=False)
+            next_update = get_relative_time_option(crl_info.get("next_update"), "next_update")
+        except Exception as exc:
+            return True, f"CRL cannot be parsed: {exc}"
+
+        if next_update is None:
+            return False, "The CRL has no next update; no renewal needed."
+
+        # next_update is a naive UTC datetime.
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        if (next_update - now).days <= self.renew_before_days:
+            return True, f"CRL expires on {next_update}."
+
+        return False, f"The CRL is valid until {next_update}; no renewal needed."
 
     def expired(self, next_update):
         """
@@ -448,6 +504,7 @@ def main():
         list_revoked_certificates=dict(required=False, type="bool", default=False),
         warn_for_expire=dict(required=False, type="bool", default=True),
         expire_in_days=dict(required=False, type="int", default=10),
+        renew_before_days=dict(required=False, type="int", default=30),
         force=dict(required=False, type="bool", default=False),
     )
 

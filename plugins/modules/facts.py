@@ -67,8 +67,6 @@ notes:
     Fact files written by older versions of this module (which expanded it) are rewritten on the next run.
   - The C(.fact) file is replaced atomically with mode C(0755); C(/etc/ansible/facts.d) gets C(0755).
     Existing C(.fact) files keep their mode until they are rewritten.
-  - The option O(facts) remains required to preserve the current module
-    interface, even when O(state=absent).
 
 options:
   state:
@@ -94,8 +92,9 @@ options:
       - Dictionary containing the fact payload.
       - This value is written to the generated local fact file when
         O(state=present).
+      - Required with O(state=present), not needed with O(state=absent).
     type: dict
-    required: true
+    required: false
 
   append:
     description:
@@ -436,7 +435,7 @@ def main() -> None:
         ),
         facts=dict(
             type="dict",
-            required=True,
+            required=False,
         ),
         append=dict(
             type="bool",
@@ -447,6 +446,7 @@ def main() -> None:
 
     module = AnsibleModule(
         argument_spec=args,
+        required_if=[("state", "present", ["facts"])],
         supports_check_mode=True,
     )
 

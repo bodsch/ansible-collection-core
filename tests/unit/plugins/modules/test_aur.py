@@ -176,7 +176,8 @@ def test_git_clone_error_keeps_stderr(home):
 def test_absent_removes_installed_package(home):
     module, result = run(home, installed={"foo": "1.0-1"}, state="absent")
     assert result["changed"] is True
-    assert module.commands[-1] == ["/usr/bin/sudo", "/usr/bin/pacman", "--remove", "--cascade", "--recursive", "--noconfirm", "foo"]
+    # no --cascade: packages that depend on foo must not be removed silently
+    assert module.commands[-1] == ["/usr/bin/sudo", "/usr/bin/pacman", "--remove", "--recursive", "--noconfirm", "foo"]
 
 
 def test_absent_when_not_installed(home):

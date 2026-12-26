@@ -129,3 +129,23 @@ def test_failed_write_keeps_the_old_fact_file(dirs, monkeypatch):
 
     assert run({"version": "2"})["changed"] is True
     assert gathered(dirs) == {"version": "2"}
+
+
+def _main(dirs, args):
+    import importlib
+    from ansible_collections.bodsch.core.tests.unit.helpers import run_module_main
+    module = importlib.import_module("ansible_collections.bodsch.core.plugins.modules.facts")
+    return run_module_main(module, args)
+
+
+def test_absent_needs_no_facts(dirs):
+    """facts was required even for state=absent."""
+    run({"version": "1"})
+    result = _main(dirs, {"name": "app", "state": "absent"})
+    assert not result.failed, result.result
+    assert result.result["changed"] is True and not (dirs / "facts.d" / "app.fact").exists()
+
+
+def test_present_still_requires_facts(dirs):
+    result = _main(dirs, {"name": "app"})
+    assert result.failed and "facts" in result.result["msg"]

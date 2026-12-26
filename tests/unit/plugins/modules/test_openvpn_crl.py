@@ -127,8 +127,9 @@ def easyrsa(monkeypatch):
     return state
 
 
-def renew(tmp_path):
-    return run_module_main(importlib.import_module(MODULE), {"state": "renew", "pki_dir": str(tmp_path), "working_dir": str(tmp_path)})
+def renew(tmp_path, **args):
+    return run_module_main(importlib.import_module(MODULE),
+                           dict({"state": "renew", "pki_dir": str(tmp_path), "working_dir": str(tmp_path)}, **args))
 
 
 def test_renew_replaces_the_crl(tmp_path, easyrsa):
@@ -145,3 +146,24 @@ def test_failed_renew_keeps_the_old_crl(tmp_path, easyrsa):
     result = renew(tmp_path)
     assert result.result["failed"] is True
     assert (tmp_path / "crl.pem").read_text() == "OLD CRL"
+
+
+@pytest.mark.parametrize("days, args, renewed", [
+    (60, {}, False),                          # valid long enough: renew_before_days defaults to 30
+    (10, {}, True),                           # due
+    (-1, {}, True),                           # already expired
+    (60, {"renew_before_days": 90}, True),
+    (60, {"force": True}, True),              # force renews always (the openvpn role uses it)
+])
+def test_renew_only_when_due(tmp_path, easyrsa, days, args, renewed):
+    """renew regenerated the CRL on every run and always reported changed; force had no effect."""
+    write_crl(tmp_path / "crl.pem", next_update_days=days)
+    result = renew(tmp_path, **args)
+    assert not result.failed, result.result
+    assert result.result["changed"] is renewed
+    assert ((tmp_path / "crl.pem").read_text() == "NEW CRL") is renewed
+
+
+def test_renew_creates_a_missing_crl(tmp_path, easyrsa):
+    result = renew(tmp_path)
+    assert result.result["changed"] is True and (tmp_path / "crl.pem").read_text() == "NEW CRL"

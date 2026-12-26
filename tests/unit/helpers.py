@@ -297,3 +297,22 @@ def run_module_main(module, args):
         except ModuleExit as result:
             return result
     raise AssertionError("main() returned without exit_json/fail_json")
+
+
+def deprecations(monkeypatch):
+    """Return a callable that lists the deprecation messages recorded by modules.
+
+    Once a test imports controller code, ansible-core (2.19+) sets
+    ``_internal.is_controller`` and sends deprecations to Display instead of the
+    module's list; reset it so the module side is what the test sees.
+    """
+    from ansible.module_utils.common import warnings
+
+    try:
+        from ansible.module_utils import _internal
+    except ImportError:  # ansible-core < 2.19 has no controller switch
+        pass
+    else:
+        monkeypatch.setattr(_internal, "is_controller", False, raising=False)
+
+    return lambda: [str(d) for d in warnings.get_deprecation_messages()]

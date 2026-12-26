@@ -17,7 +17,7 @@ import pytest
 
 from ansible.module_utils import basic
 
-from ansible_collections.bodsch.core.tests.unit.helpers import run_module_main
+from ansible_collections.bodsch.core.tests.unit.helpers import run_module_main, deprecations
 
 MODULE = "ansible_collections.bodsch.core.plugins.modules.openvpn"
 
@@ -63,7 +63,7 @@ def test_genkey_needs_no_easyrsa(only, tmp_path):
     result = run(state="genkey", secret=str(secret))
 
     assert not result.failed, result.result
-    assert commands[0][0] == "/usr/bin/openvpn"
+    assert all(c[0] == "/usr/bin/openvpn" for c in commands)
 
 
 def test_create_user_needs_no_openvpn(only, tmp_path):
@@ -114,4 +114,62 @@ def test_genkey_force_regenerates(only, tmp_path):
     secret = tmp_path / "ta.key"
     secret.write_text("old")
     result = run(state="genkey", secret=str(secret), force=True)
-    assert result.result["changed"] is True and commands[0][:2] == ["/usr/bin/openvpn", "--genkey"]
+    genkey = next(c for c in commands if "--genkey" in c)
+    assert result.result["changed"] is True and genkey[:2] == ["/usr/bin/openvpn", "--genkey"]
+
+
+@pytest.mark.parametrize("version_out, expected", [
+    ("OpenVPN 2.4.7 x86_64-pc-linux-gnu [SSL (OpenSSL)]", ["--genkey", "--secret"]),   # Ubuntu 20.04
+    ("OpenVPN 2.6.3 x86_64-pc-linux-gnu [SSL (OpenSSL)]", ["--genkey", "secret"]),
+    ("OpenVPN 2.7_rc2 x86_64-pc-linux-gnu", ["--genkey", "secret"]),
+    ("", ["--genkey", "secret"]),                                                         # unknown: current syntax
+])
+def test_genkey_syntax_follows_the_openvpn_version(only, tmp_path, monkeypatch, version_out, expected):
+    """The legacy `--genkey --secret` was chosen by distribution (only Ubuntu 20.04), not by
+    the OpenVPN version that needs it (< 2.5, e.g. Debian 10 or a backport)."""
+    commands = only("openvpn")
+
+    def run_command(self, cmd, *args, **kwargs):
+        commands.append(cmd)
+        if "--genkey" in cmd:
+            with open(cmd[-1], "w") as fh:
+                fh.write("key")
+        return 0, (version_out if "--version" in cmd else ""), ""
+
+    monkeypatch.setattr(basic.AnsibleModule, "run_command", run_command)
+    run(state="genkey", secret=str(tmp_path / "ta.key"))
+    genkey = next(c for c in commands if "--genkey" in c)
+    assert genkey[1:3] == expected
+
+
+def test_create_user_template_option(only, tmp_path):
+    only("easyrsa")
+    for sub, name, data in (("private", "bob.key", "KEY"), ("issued", "bob.crt",
+                            "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n")):
+        (tmp_path / "pki" / sub).mkdir(parents=True, exist_ok=True)
+        (tmp_path / "pki" / sub / name).write_text(data)
+    tpl = tmp_path / "client.tpl"
+    tpl.write_text("# mine\n{{ key }}\n")
+    result = run(state="create_user", username="bob", destination_directory=str(tmp_path), chdir=str(tmp_path),
+                 template=str(tpl))
+    assert not result.failed, result.result
+    assert (tmp_path / "bob.ovpn").read_text().startswith("# mine")
+
+
+def test_easyrsa_directory_is_deprecated(only, tmp_path, monkeypatch):
+    recorded = deprecations(monkeypatch)
+    only("openvpn")
+    secret = tmp_path / "ta.key"
+    secret.write_text("x")
+    run(state="genkey", secret=str(secret), easyrsa_directory="/etc/easy-rsa")
+    assert any("easyrsa_directory" in str(d) for d in recorded())
+
+
+def test_create_user_is_deprecated(only, tmp_path, monkeypatch):
+    """create_user duplicates openvpn_client_certificate + openvpn_ovpn without their fixes."""
+    recorded = deprecations(monkeypatch)
+    only("easyrsa")
+    (tmp_path / "pki" / "reqs").mkdir(parents=True)
+    (tmp_path / "pki" / "reqs" / "alice.req").write_text("req")
+    run(state="create_user", username="alice", destination_directory=str(tmp_path), chdir=str(tmp_path))
+    assert any("openvpn_client_certificate" in str(d) for d in recorded())

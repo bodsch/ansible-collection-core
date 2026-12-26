@@ -46,7 +46,8 @@ requirements:
   - easyrsa
 
 notes:
-  - This module does not support check mode.
+  - In check mode nothing is executed; the result lists which steps would run, judged by the
+    files in the PKI (C(ca.crt), C(crl.pem), C(reqs/<server>.req), C(issued/<server>.crt), C(dh.pem)).
   - The module executes multiple EasyRSA steps in a fixed order and stops on
     the first failed step.
   - If O(force=true) is set and the PKI directory exists, it will be removed
@@ -108,7 +109,7 @@ options:
 attributes:
   check_mode:
     description: Can run in check_mode and return changed status prediction without modifying target.
-    support: none
+    support: full
   diff_mode:
     description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
     support: none
@@ -244,10 +245,11 @@ class EasyRsa:
             Final Ansible result dictionary containing C(changed), C(failed),
             and C(state).
         """
-        result_state: List[Dict[str, Dict[str, Any]]] = []
-
         if self.working_dir:
             os.chdir(self.working_dir)
+
+        if self.module.check_mode:
+            return self._predict()
 
         if self.force and self.pki_dir and os.path.isdir(self.pki_dir):
             shutil.rmtree(self.pki_dir)
@@ -271,6 +273,62 @@ class EasyRsa:
             ("sign-req", ersa.sign_req),
             ("gen-dh", ersa.gen_dh),
         ]
+
+        return self._run_steps(steps)
+
+    def _predict(self) -> Dict[str, Any]:
+        """
+        Check mode: report which steps would run, from the files in the PKI.
+
+        Nothing is executed. With C(force) every step would run (the PKI is rebuilt).
+        A missing CA without C(req_cn_ca) fails as the real run would.
+        """
+        ersa = EasyRSA(
+            module=self.module,
+            force=self.force,
+            pki_dir=self.pki_dir,
+            req_cn_ca=self.req_cn_ca,
+            req_cn_server=self.req_cn_server,
+            ca_keysize=self.ca_keysize,
+            dh_keysize=self.dh_keysize,
+            working_dir=self.working_dir,
+        )
+        checks = [
+            ("init-pki", ersa.validate_pki),
+            ("build-ca", ersa.validate_ca),
+            ("gen-crl", ersa.validate_crl),
+            ("gen-req", ersa.validate_req),
+            ("sign-req", ersa.validate_sign),
+            ("gen-dh", ersa.validate_dh),
+        ]
+
+        state: List[Dict[str, Dict[str, Any]]] = []
+        for step_name, exists in checks:
+            would_run = bool(self.force) or not exists()
+            if step_name == "build-ca" and would_run and not self.req_cn_ca:
+                state.append({step_name: {"failed": True, "changed": False,
+                                          "msg": "req_cn_ca is required to build a new CA"}})
+                return {
+                    "changed": False,
+                    "failed": True,
+                    "state": state,
+                    "msg": "EasyRSA step 'build-ca' failed: req_cn_ca is required to build a new CA",
+                }
+            state.append({step_name: {
+                "failed": False,
+                "changed": would_run,
+                "msg": f"check mode: {step_name} would run" if would_run else "check mode: already done",
+            }})
+
+        return {
+            "changed": any(next(iter(e.values()))["changed"] for e in state),
+            "failed": False,
+            "state": state,
+        }
+
+    def _run_steps(self, steps) -> Dict[str, Any]:
+        """Run the EasyRSA steps in order and stop at the first failed one."""
+        result_state: List[Dict[str, Dict[str, Any]]] = []
 
         for step_name, step_func in steps:
             self.module.log(msg=f"  - {step_name}")
@@ -316,7 +374,7 @@ def main() -> None:
 
     module = AnsibleModule(
         argument_spec=args,
-        supports_check_mode=False,
+        supports_check_mode=True,
     )
 
     easyrsa = EasyRsa(module)

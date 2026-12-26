@@ -32,8 +32,9 @@ def run(**args):
 def distribution(monkeypatch):
     module = importlib.import_module(MODULE)
 
-    def set_dist(name):
+    def set_dist(name, like=""):
         monkeypatch.setattr(module.distro, "id", lambda: name)
+        monkeypatch.setattr(module.distro, "like", lambda: like)
         monkeypatch.setattr(module.distro, "version", lambda *a, **kw: "1")
         monkeypatch.setattr(module.distro, "codename", lambda: "x")
     return set_dist
@@ -187,3 +188,33 @@ def test_apt_failed_update_uses_the_existing_lists(apt, monkeypatch):
     result = run(package_name="php")
     assert result.result["available"]["full_version"] == "8.2"
     assert any("apt-get update" in w for w in warnings)
+
+
+def test_check_mode_reads_without_refreshing(apt):
+    """The module only reads, but was skipped with --check; in check mode the lists are not refreshed."""
+    apt["php"] = (["2:8.2+93"], None)
+    result = run(package_name="php", _ansible_check_mode=True)
+    assert result.result.get("skipped") is not True
+    assert result.result["available"]["full_version"] == "8.2"
+    assert apt["__calls__"] == []
+
+
+@pytest.mark.parametrize("name, like", [("linuxmint", "ubuntu debian"), ("raspbian", "debian")])
+def test_debian_derivatives_use_apt(apt, distribution, name, like):
+    """Only debian/ubuntu were known: Linux Mint or Raspbian failed as "unsupported distribution"."""
+    distribution(name, like)
+    apt["php"] = (["2:8.2+93"], None)
+    result = run(package_name="php")
+    assert not result.failed, result.result
+    assert result.result["available"]["full_version"] == "8.2"
+
+
+def test_arch_derivatives_use_pacman(pacman, distribution):
+    distribution("manjaro", "arch")
+    result = run(package_name="openvpn")
+    assert not result.failed and result.result["available"]["full_version"] == "2.7.10"
+
+
+def test_unknown_like_is_still_unsupported(distribution):
+    distribution("gentoo", "")
+    assert run(package_name="php").failed

@@ -43,7 +43,9 @@ description:
   - Idempotency is determined without making changes first - C(pacman --query) is used
     to detect already installed packages and C(yay --query --upgrades) to detect
     available updates. Only packages that actually need an action are passed to C(yay).
-  - Package removal is performed with C(yay --remove).
+  - Package removal is performed with C(yay --remove --recursive). Dependencies no longer needed
+    are removed too, packages that depend on a removed one are not. If there are any, the
+    removal fails.
 
 options:
   state:
@@ -350,7 +352,7 @@ class Yay:
         args: List[str] = [
             self.yay_binary or "yay",
             "--remove",
-            "--cascade",
+            # no --cascade: packages depending on these are not removed silently.
             "--recursive",
             "--noconfirm",
         ] + to_remove

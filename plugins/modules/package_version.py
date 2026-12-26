@@ -28,9 +28,22 @@ short_description: Attempts to determine the version of a package to be installe
 description:
     - Attempts to determine the version of a package to be installed or already installed.
     - Supports apt, pacman, dnf (or yum) as package manager.
+    - Derivatives are recognised by C(ID_LIKE) in C(/etc/os-release) (for example Linux Mint, Raspbian, Manjaro).
     - With apt, C(state=available) refreshes the package lists first (C(apt-get update)); if that
       fails (no root, no network), the existing lists are used and a warning is shown.
-      C(state=installed) does not refresh them.
+      C(state=installed) and check mode do not refresh them.
+
+attributes:
+  check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
+    support: full
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: debian, archlinux, redhat
 
 options:
   state:
@@ -166,20 +179,24 @@ class PackageVersion(object):
         error = True
         msg = f"unknown or unsupported distribution: '{self.distribution}'"
 
-        if self.distribution.lower() in ["debian", "ubuntu"]:
+        # The distribution and the ones it is based on (ID_LIKE), e.g. linuxmint -> ubuntu debian.
+        family = {self.distribution.lower()} | set(distro.like().lower().split())
+
+        if family & {"debian", "ubuntu"}:
             error, version, msg = self._search_apt()
 
-        if self.distribution.lower() in ["arch", "artix"]:
+        elif family & {"arch", "artix"}:
             error, version, msg = self._search_pacman()
 
-        if self.distribution.lower() in [
+        elif family & {
             "centos",
             "oracle",
             "redhat",
             "fedora",
             "rocky",
             "almalinux",
-        ]:
+            "rhel",
+        }:
             error, version, msg = self._search_yum()
 
         if error:
@@ -232,7 +249,7 @@ class PackageVersion(object):
         cache = apt.cache.Cache()
 
         # The installed version needs no package lists; only C(available) refreshes them.
-        if self.state == "available":
+        if self.state == "available" and not self.module.check_mode:
             try:
                 cache.update()
             except Exception as error:
@@ -408,7 +425,7 @@ def main():
 
     module = AnsibleModule(
         argument_spec=args,
-        supports_check_mode=False,
+        supports_check_mode=True,
     )
 
     result = PackageVersion(module).run()

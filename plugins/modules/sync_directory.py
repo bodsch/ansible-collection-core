@@ -57,8 +57,7 @@ requirements:
 attributes:
   check_mode:
     description: Can run in check_mode and return changed status prediction without modifying target.
-    support: partial
-    details: Only the input is validated; the result is always C(changed=false).
+    support: full
   diff_mode:
     description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
     support: none
@@ -68,7 +67,8 @@ attributes:
     platforms: posix
 
 notes:
-  - In check mode, the module validates input and skips the actual sync operation.
+  - In check mode nothing is copied; the module predicts the change with dirsync's own comparison
+    (new files and directories, newer source files, and with O(arguments.purge) extra files in the destination).
   - The source directory must exist; the destination directory too, unless O(arguments.create=true).
   - Permissions of existing destination files and directories are not touched; copied files take
     the mode of their source.
@@ -290,10 +290,12 @@ class Sync(object):
             return validation_error
 
         if self.module.check_mode:
+            changed = self._predict_changes()
             return {
                 "failed": False,
-                "changed": False,
-                "msg": "Check mode: synchronization was not executed.",
+                "changed": changed,
+                "msg": "Check mode: the directories would be synchronized."
+                if changed else "The directories are already synchronized.",
             }
 
         include_pattern = self._build_filter_pattern(self.include_pattern)
@@ -349,6 +351,45 @@ class Sync(object):
             "failed": failed,
             "msg": msg,
         }
+
+    def _predict_changes(self) -> bool:
+        """
+        Check mode: tell whether a real run would copy, update or purge anything.
+
+        Uses dirsync's own comparison (C(Syncer._compare), which only reads) with the same
+        include/exclude options, then applies the rules of the real sync: new files and
+        directories, source files newer than their target (mtime), and with C(purge)
+        files only present in the destination.
+        """
+        if not os.path.isdir(self.destination_directory):
+            return True  # only reached with create=true (validated before)
+
+        include = self._build_filter_pattern(self.include_pattern)
+        exclude = self._build_filter_pattern(self.exclude_pattern)
+        args = self._build_dsync_args(logger=logging.getLogger("dirsync"),
+                                      include_pattern=include, exclude_pattern=exclude)
+
+        syncer = dirsync.syncer.Syncer(self.source_directory, self.destination_directory, "sync", **args)
+        dcmp = syncer._compare(self.source_directory, self.destination_directory)
+
+        # _compare() also yields phantom ancestors (e.g. "c.con" for "sub/c.conf");
+        # the real sync skips entries that do not exist in the source, so do we.
+        if any(os.path.exists(os.path.join(self.source_directory, rel)) for rel in dcmp.left_only):
+            return True
+        if args.get("purge") and dcmp.right_only:
+            return True
+
+        for rel in dcmp.common:
+            src = os.path.join(self.source_directory, rel)
+            dst = os.path.join(self.destination_directory, rel)
+            try:
+                st_src, st_dst = os.stat(src), os.stat(dst)
+            except OSError:
+                continue
+            if os.path.isfile(src) and int((st_src.st_mtime - st_dst.st_mtime) * 1000) > 0:
+                return True
+
+        return False
 
     def _validate_directories(self) -> Optional[Dict[str, Any]]:
         """

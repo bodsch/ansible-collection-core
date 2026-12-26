@@ -129,3 +129,34 @@ def test_force_rebuilds_the_pki(tmp_path, easyrsa_bin):
     marker.write_text("x")
     result = run(tmp_path, force=True)
     assert result.result["changed"] is True and not marker.exists()
+
+
+def test_check_mode_predicts_the_missing_steps(tmp_path, easyrsa_bin):
+    """The module was skipped with --check."""
+    result = run(tmp_path, _ansible_check_mode=True)
+    assert not result.failed and result.result["changed"] is True
+    assert easyrsa_bin.calls == [] and not (tmp_path / "pki").exists()
+    assert [s for s in steps(result) if result.result["state"][steps(result).index(s)][s]["changed"]] == ORDER
+
+
+def test_check_mode_after_a_full_run(tmp_path, easyrsa_bin):
+    run(tmp_path)
+    os.remove(tmp_path / "pki" / "dh.pem")
+    calls = len(easyrsa_bin.calls)
+    result = run(tmp_path, _ansible_check_mode=True)
+    assert result.result["changed"] is True and len(easyrsa_bin.calls) == calls
+    changed = [name for entry in result.result["state"] for name, step in entry.items() if step["changed"]]
+    assert changed == ["gen-dh"]
+    assert run(tmp_path).result["changed"] is True
+    assert run(tmp_path, _ansible_check_mode=True).result["changed"] is False
+
+
+def test_check_mode_force_keeps_the_pki(tmp_path, easyrsa_bin):
+    run(tmp_path)
+    result = run(tmp_path, force=True, _ansible_check_mode=True)
+    assert result.result["changed"] is True and (tmp_path / "pki" / "ca.crt").exists()
+
+
+def test_check_mode_new_ca_without_req_cn_ca_fails(tmp_path, easyrsa_bin):
+    result = run(tmp_path, req_cn_ca=None, _ansible_check_mode=True)
+    assert result.failed and "req_cn_ca" in result.result["msg"]

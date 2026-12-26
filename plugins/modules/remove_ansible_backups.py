@@ -58,8 +58,8 @@ options:
 
   verbose:
     description:
-      - Reserved for compatibility with existing playbooks.
-      - Currently not used by the module logic.
+      - Has no effect and will be removed in version 3.0.0 of bodsch.core.
+      - Passing it causes a deprecation warning.
     type: bool
     required: false
 
@@ -115,13 +115,20 @@ changed:
   type: bool
   sample: true
 
+msg:
+  description:
+    - Human-readable summary.
+  returned: always
+  type: str
+  sample: "2 backup(s) removed."
+
 removed:
   description:
-    - Removal result payload.
-    - Returns a human-readable message when no matching backups were found.
-    - Returns a dictionary keyed by original file path when backups were removed.
+    - Removed backup files (in check mode, the files that would be removed), keyed by the
+      original file path.
+    - An empty dictionary when nothing was removed (before 2.15.0 the text C(no backups found)).
   returned: always
-  type: raw
+  type: dict
   sample:
     /etc/example.conf:
       - /etc/example.conf.4711.2024-01-01@12:00:00~
@@ -193,7 +200,8 @@ class RemoveAnsibleBackups(object):
         """
         failed = False
         changed = False
-        removed_result: object = "no backups found"
+        removed_result: Dict[str, List[str]] = {}
+        msg = "No backups to remove."
 
         backups = self.find_backup_files()
         removed = self.remove_backups(backups)
@@ -204,6 +212,8 @@ class RemoveAnsibleBackups(object):
         if len(removed) > 0:
             changed = True
             removed_result = removed
+            count = sum(len(v) for v in removed.values())
+            msg = f"{count} backup(s) {'would be ' if self.module.check_mode else ''}removed."
 
         if self.errors:
             self.module.fail_json(
@@ -212,7 +222,7 @@ class RemoveAnsibleBackups(object):
                 removed=removed_result,
             )
 
-        return dict(failed=failed, changed=changed, removed=removed_result)
+        return dict(failed=failed, changed=changed, removed=removed_result, msg=msg)
 
     def find_backup_files(self) -> Optional[Dict[str, List[str]]]:
         """
@@ -330,6 +340,8 @@ def main() -> None:
         verbose=dict(
             type="bool",
             required=False,
+            removed_in_version="3.0.0",
+            removed_from_collection="bodsch.core",
         ),
         path=dict(
             type="path",

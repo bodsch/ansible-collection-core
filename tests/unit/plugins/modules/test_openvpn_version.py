@@ -57,3 +57,16 @@ def test_runs_in_check_mode(openvpn):
     result = run(_ansible_check_mode=True)
     assert result.result.get("skipped") is not True
     assert result.result["version"] == "2.7.10"
+
+
+@pytest.mark.parametrize("first_line, version", [
+    ("OpenVPN 2.7_rc2 x86_64-pc-linux-gnu [SSL (OpenSSL)]", "2.7_rc2"),
+    ("OpenVPN 2.7_beta1 [git:master/1234abcd] x86_64-pc-linux-gnu", "2.7_beta1"),
+    ("OpenVPN 2.6_git [git:master/5f1e2d3c] x86_64-pc-linux-gnu", "2.6_git"),
+])
+def test_prerelease_versions(openvpn, first_line, version):
+    """Release candidates and git builds have no .Z part: the module failed with version=unknown."""
+    openvpn["out"] = first_line + "\n"
+    result = run()
+    assert not result.failed, result.result
+    assert result.result["version"] == version
