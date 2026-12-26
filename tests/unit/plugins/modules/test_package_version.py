@@ -47,6 +47,7 @@ def apt(monkeypatch, distribution):
     """packages: name -> (candidate versions newest first, installed version or None)."""
     distribution("debian")
     packages = {}
+    calls = []
 
     class Version:
         def __init__(self, version):
@@ -60,7 +61,10 @@ def apt(monkeypatch, distribution):
 
     class Cache:
         def update(self):
-            pass
+            calls.append("update")
+            if packages.get("__update_error__"):
+                # python3-apt raises FetchFailedException / LockFailedException (no root, no network)
+                raise SystemError("E:Could not open lock file /var/lib/apt/lists/lock - open (13: Permission denied)")
 
         def open(self):
             pass
@@ -71,6 +75,7 @@ def apt(monkeypatch, distribution):
     fake = types.ModuleType("apt")
     fake.cache = types.SimpleNamespace(Cache=Cache)
     monkeypatch.setitem(sys.modules, "apt", fake)
+    packages["__calls__"] = calls
     return packages
 
 
@@ -164,3 +169,21 @@ def test_unsupported_distribution(distribution):
     distribution("gentoo")
     result = run(package_name="php")
     assert result.result["failed"] is True and "gentoo" in result.result["msg"]
+
+
+def test_apt_installed_does_not_update_the_lists(apt):
+    """Reading the installed version ran `apt-get update` (network, root) every time."""
+    apt["php"] = (["2:8.2+93"], "2:8.2+93")
+    run(package_name="php", state="installed")
+    assert apt["__calls__"] == []
+
+
+def test_apt_failed_update_uses_the_existing_lists(apt, monkeypatch):
+    """A failed update (no root, no network) was reported as "package ... is not installed"."""
+    warnings = []
+    monkeypatch.setattr(basic.AnsibleModule, "warn", lambda self, msg: warnings.append(msg))
+    apt["php"] = (["2:8.2+93"], None)
+    apt["__update_error__"] = True
+    result = run(package_name="php")
+    assert result.result["available"]["full_version"] == "8.2"
+    assert any("apt-get update" in w for w in warnings)

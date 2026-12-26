@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional
 
 from ansible.module_utils.basic import AnsibleModule
 from ansible_collections.bodsch.core.plugins.module_utils.easyrsa import EasyRSA
-from ansible_collections.bodsch.core.plugins.module_utils.module_results import results
+from ansible_collections.bodsch.core.plugins.module_utils.module_results import finish, results
 
 # ---------------------------------------------------------------------------------------
 
@@ -150,6 +150,12 @@ changed:
   type: bool
   sample: true
 
+msg:
+  description:
+    - The failed step and its error message.
+  returned: when failed
+  type: str
+  sample: "EasyRSA step 'gen-req' failed: ..."
 failed:
   description:
     - Indicates whether the module execution failed.
@@ -287,6 +293,10 @@ class EasyRsa:
             "state": result_state,
         }
 
+        if _failed:
+            step_name, step = next(iter(result_state[-1].items()))
+            result["msg"] = f"EasyRSA step '{step_name}' failed: {step.get('msg') or 'no details'}"
+
         return result
 
 
@@ -313,7 +323,7 @@ def main() -> None:
     result = easyrsa.run()
 
     module.log(msg=f"= result: {result}")
-    module.exit_json(**result)
+    finish(module, result)
 
 
 if __name__ == "__main__":

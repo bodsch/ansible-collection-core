@@ -28,7 +28,7 @@ from ansible_collections.bodsch.core.plugins.module_utils.checksum import Checks
 from ansible_collections.bodsch.core.plugins.module_utils.directory import (
     create_directory,
 )
-from ansible_collections.bodsch.core.plugins.module_utils.module_results import results
+from ansible_collections.bodsch.core.plugins.module_utils.module_results import finish, results
 
 # ---------------------------------------------------------------------------------------
 
@@ -105,7 +105,7 @@ options:
       - EasyRSA working directory.
       - All EasyRSA commands are executed from this directory.
     required: false
-    type: str
+    type: path
 """
 
 EXAMPLES = r"""
@@ -739,7 +739,7 @@ def main() -> None:
     args = dict(
         clients=dict(required=True, type="list", elements="dict"),
         force=dict(required=False, default=False, type="bool"),
-        working_dir=dict(required=False, type="str"),
+        working_dir=dict(required=False, type="path"),
     )
 
     module = AnsibleModule(
@@ -751,7 +751,7 @@ def main() -> None:
     result = module_wrapper.run()
 
     module.log(msg=f"= result: {result}")
-    module.exit_json(**result)
+    finish(module, result)
 
 
 if __name__ == "__main__":

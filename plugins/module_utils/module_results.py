@@ -84,3 +84,26 @@ def results(module: Any, result_state: ResultState) -> ResultsReturn:
     has_failed = len(failed) > 0
 
     return (has_state, has_changed, has_failed, state, changed, failed)
+
+
+def finish(module: Any, result: Dict[str, Any]) -> None:
+    """
+    End the module with ``result``: ``fail_json`` when it failed, otherwise ``exit_json``.
+
+    Modules that return ``failed=True`` through ``exit_json`` often carry no ``msg``;
+    Ansible then reports only "Module failed: Unknown error.". Here a missing ``msg`` is
+    taken from ``message`` (used by some modules) or set to a generic text.
+
+    Args:
+        module: The AnsibleModule.
+        result: Result dictionary of the module's ``run()``.
+    """
+    result = dict(result)
+
+    if result.get("failed"):
+        result.pop("failed")
+        msg = result.pop("msg", None) or result.get("message") or "The module failed without a message."
+        module.fail_json(msg=str(msg), **result)
+        return
+
+    module.exit_json(**result)

@@ -118,6 +118,42 @@ def test_missing_upstream_pkgrel_compares_pkgver_only(home):
     assert makepkg_runs(module) == []
 
 
+VCS_PKGBUILD = """pkgname=foo-git
+pkgver=1.0.r3.gabc123
+pkgrel=1
+pkgver() {
+  cd "$pkgname"
+  git describe --long --tags | sed 's/-/.r/;s/-/./'
+}
+"""
+
+
+def test_installed_vcs_package_is_not_rebuilt(home):
+    """pkgver() sets the real version at build time; the static pkgver in PKGBUILD/.SRCINFO
+    is older, so an installed *-git package was rebuilt on every run."""
+    checkout = home / "foo"
+    (checkout / ".git").mkdir(parents=True)
+    (checkout / "PKGBUILD").write_text(VCS_PKGBUILD)
+    (checkout / ".SRCINFO").write_text(srcinfo(pkgver="1.0.r3.gabc123"))
+
+    module = AurModule({"name": "foo", "repository": "https://aur.archlinux.org/foo-git.git"}, home,
+                       {"foo": "1.0.r17.g9f8e7d6-1"})
+    result = Aur(module).run()
+
+    assert result["changed"] is False and makepkg_runs(module) == []
+    assert "pkgver()" in result["msg"]
+
+
+def test_missing_vcs_package_is_built(home):
+    checkout = home / "foo"
+    (checkout / ".git").mkdir(parents=True)
+    (checkout / "PKGBUILD").write_text(VCS_PKGBUILD)
+    (checkout / ".SRCINFO").write_text(srcinfo(pkgver="1.0.r3.gabc123"))
+    module = AurModule({"name": "foo", "repository": "https://aur.archlinux.org/foo-git.git"}, home)
+    result = Aur(module).run()
+    assert result["changed"] is True and len(makepkg_runs(module)) == 1
+
+
 def test_existing_checkout_is_pulled(home):
     module, _result = run(home)
     module2 = AurModule({"name": "foo", "repository": "https://aur.archlinux.org/foo.git"}, home, {"foo": "1.0-1"})

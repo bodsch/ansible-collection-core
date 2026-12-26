@@ -26,6 +26,8 @@ MODULE = "ansible_collections.bodsch.core.plugins.modules.yay"
 # installed package name -> version; provides map a virtual name to the package
 INSTALLED = {"bash": "5.3.20-1", "openvpn": "2.7.10-1", "xsd": "4.2.0-2"}
 PROVIDES = {"sh": "bash"}
+# pacman --sync --groups: group -> members (all installed for "xorg-apps")
+GROUPS = {"xorg-apps": ["bash", "openvpn"], "gnome": ["bash", "gnome-shell"]}
 UPGRADES = "xsd 4.2.0-2 -> 4.2.0-3 [12h55m]\nmakemkv 2.0.0-1 -> 2.1.0-3 [5d13h]\n"
 
 
@@ -44,6 +46,9 @@ def system(monkeypatch):
         if prog == "pacman" and op == "--deptest":
             missing = [n for n in rest if PROVIDES.get(n, n) not in INSTALLED]
             return (127 if missing else 0), "".join(f"{n}\n" for n in missing), ""
+        if prog == "pacman" and cmd[1:3] == ["--sync", "--groups"]:
+            out = "".join(f"{g} {m}\n" for g in cmd[3:] for m in GROUPS.get(g, []))
+            return (0 if all(g in GROUPS for g in cmd[3:]) else 1), out, ""
         if prog == "yay" and cmd[1:3] == ["--query", "--upgrades"]:
             return 0, UPGRADES, ""
         return 0, "", ""
@@ -58,7 +63,7 @@ def run(**args):
 
 
 def changes(calls):
-    return [c for c in calls if c[1] in ("--sync", "--remove")]
+    return [c for c in calls if c[0].endswith("/yay") and c[1] in ("--sync", "--remove")]
 
 
 def test_present_installs_only_missing(system):
@@ -108,3 +113,14 @@ def test_root_is_rejected_before_running_yay(system, monkeypatch):
     result = run_module_main(importlib.import_module(MODULE), {"name": ["openvpn"]})
     assert result.failed and "root" in result.result["msg"]
     assert system == []
+
+
+def test_installed_group_is_unchanged(system):
+    """`pacman --deptest xorg-apps` reports a group as missing: every run installed it again."""
+    result = run(name=["xorg-apps"])
+    assert result["changed"] is False and changes(system) == []
+
+
+def test_group_with_missing_members_is_installed(system):
+    result = run(name=["gnome"])
+    assert result["changed"] is True and result["packages"] == ["gnome"]

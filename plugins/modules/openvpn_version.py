@@ -18,6 +18,7 @@ from __future__ import absolute_import, division, print_function
 import re
 
 from ansible.module_utils.basic import AnsibleModule
+from ansible_collections.bodsch.core.plugins.module_utils.module_results import finish
 
 # ---------------------------------------------------------------------------------------
 
@@ -217,7 +218,7 @@ def main():
 
     module.log(msg="= result: {}".format(result))
 
-    module.exit_json(**result)
+    finish(module, result)
 
 
 # import module snippets

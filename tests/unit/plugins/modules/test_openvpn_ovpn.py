@@ -134,3 +134,27 @@ def test_missing_key_is_reported(pki):
 def test_unsafe_username_is_rejected(pki, name):
     result = run(pki, username=name, state="absent")
     assert result.failed and "username" in result.result["msg"]
+
+
+def test_renewed_certificate_rewrites_the_file(pki):
+    """An existing .ovpn was never touched again: after a renewal clients kept the old certificate."""
+    run(pki)
+    renewed = CERT.replace("MIIB", "MIIC")
+    (pki / "pki" / "issued" / "alice.crt").write_text(renewed)
+
+    result = run(pki)
+
+    assert result.result["changed"] is True
+    assert "MIIC" in (pki / "out" / "alice.ovpn").read_text()
+    assert run(pki).result["changed"] is False
+
+
+def test_changed_template_and_manual_edits_are_corrected(pki):
+    run(pki)
+    (pki / "client.ovpn.template").write_text("remote vpn.example.com\n<key>\n{{ key }}\n</key>\n")
+    assert run(pki).result["changed"] is True
+    ovpn = pki / "out" / "alice.ovpn"
+    assert ovpn.read_text().startswith("remote vpn.example.com")
+
+    ovpn.write_text("edited")
+    assert run(pki).result["changed"] is True and ovpn.read_text().startswith("remote")

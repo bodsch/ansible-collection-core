@@ -170,6 +170,9 @@ notes:
   - Existing files with the configured names (by default C(.bash_aliases) and C(.bash_functions)) are overwritten,
     and removed with O(state=absent).
   - If C(manage_bashrc=true) and the user's C(.bashrc) does not exist, the module creates it with the managed block only.
+  - A symlinked C(.bashrc) (or aliases/functions file) stays a symlink; the module writes its target.
+  - Function bodies are indented by two spaces, except bodies that contain a heredoc (C(<<)), which are written verbatim.
+  - With unchanged content, a wrong owner or group of the aliases/functions file is corrected (reported as changed).
 """
 
 EXAMPLES = r"""
@@ -508,6 +511,14 @@ class BashAliasManager:
             files.append(FileChange(path=path, action="updated", backup=bkp))
             return True
 
+        # Same content, but wrong owner or group: correct it.
+        st = os.stat(path)
+        if (st.st_uid, st.st_gid) != (user.uid, user.gid):
+            if not self._check_mode:
+                os.chown(path, user.uid, user.gid)
+            files.append(FileChange(path=path, action="updated"))
+            return True
+
         files.append(FileChange(path=path, action="unchanged"))
         return False
 
@@ -786,9 +797,12 @@ class BashAliasManager:
         for fn in functions:
             lines.extend(self._comment_lines(fn.comment))
             lines.append(f"{fn.name}() {{")
+            # Bodies with a heredoc stay verbatim: an indented terminator ("EOF") would
+            # no longer end it. Other bodies are indented as before.
             body = fn.content.strip("\n")
+            indent = "" if "<<" in body else "  "
             for bline in body.splitlines():
-                lines.append(f"  {bline.rstrip()}")
+                lines.append(f"{indent}{bline.rstrip()}")
             lines.append("}")
             lines.append("")
         return "\n".join(lines)
@@ -826,6 +840,10 @@ class BashAliasManager:
         """
         if check_mode:
             return
+
+        # A symlink (e.g. into a dotfile repository) stays a symlink: write its target.
+        if os.path.islink(path):
+            path = os.path.realpath(path)
 
         # An existing file (e.g. a .bashrc with 0600) keeps its permissions.
         try:

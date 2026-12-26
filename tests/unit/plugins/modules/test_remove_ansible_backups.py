@@ -89,3 +89,22 @@ def test_negative_hold_is_rejected(tmp_path):
 def test_missing_path(tmp_path):
     result = run(path=str(tmp_path / "missing"))
     assert not result.failed and result.result["changed"] is False
+
+
+def test_remove_error_is_reported(tmp_path):
+    """A backup that could not be removed ended in a PermissionError traceback."""
+    import os
+    if os.geteuid() == 0:
+        import pytest
+        pytest.skip("root can remove everything")
+    touch(tmp_path, "a.1.2026-01-01@00:00:00~", "a.2.2026-01-02@00:00:00~",
+          "locked/b.1.2026-01-01@00:00:00~", "locked/b.2.2026-01-02@00:00:00~")
+    (tmp_path / "locked").chmod(0o555)
+    try:
+        result = run(path=str(tmp_path), hold=1)
+    finally:
+        (tmp_path / "locked").chmod(0o755)
+
+    assert result.failed and "b.1.2026-01-01@00:00:00~" in result.result["msg"]
+    assert result.result["changed"] is True  # a.1 was removed
+    assert not (tmp_path / "a.1.2026-01-01@00:00:00~").exists()

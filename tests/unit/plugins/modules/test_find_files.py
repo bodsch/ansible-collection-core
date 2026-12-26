@@ -72,3 +72,10 @@ def test_unreadable_path_reports_the_error(tree):
 def test_invalid_algorithm_is_rejected(tree):
     result = run(file_list=[str(tree / "file")], get_checksum=True, checksum_algorithm="md5")
     assert result.failed and "checksum_algorithm" in result.result["msg"]
+
+
+def test_home_is_expanded(tree, monkeypatch):
+    """file_list was a list of str: "~/file" was looked up literally and reported as missing."""
+    monkeypatch.setenv("HOME", str(tree))
+    result = run(file_list=["~/file"])
+    assert result.result["stat"][0]["exists"] is True

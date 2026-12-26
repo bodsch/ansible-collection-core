@@ -95,3 +95,23 @@ def test_required_options_per_state(only, args, missing):
     only("openvpn", "easyrsa")
     result = run(**args)
     assert result.failed and missing in result.result["msg"]
+
+
+def test_genkey_keeps_an_existing_key(only, tmp_path):
+    """Without `creates` every run generated a new ta.key, which locks out all clients."""
+    commands = only("openvpn")
+    secret = tmp_path / "ta.key"
+    secret.write_text("-----BEGIN OpenVPN Static key V1-----\n")
+
+    result = run(state="genkey", secret=str(secret))
+
+    assert result.result["changed"] is False and commands == []
+    assert secret.read_text().startswith("-----BEGIN OpenVPN Static key V1-----")
+
+
+def test_genkey_force_regenerates(only, tmp_path):
+    commands = only("openvpn")
+    secret = tmp_path / "ta.key"
+    secret.write_text("old")
+    result = run(state="genkey", secret=str(secret), force=True)
+    assert result.result["changed"] is True and commands[0][:2] == ["/usr/bin/openvpn", "--genkey"]

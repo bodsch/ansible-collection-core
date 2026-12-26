@@ -37,7 +37,7 @@ options:
     description:
       - List of file system paths to inspect.
     type: list
-    elements: str
+    elements: path
     required: true
     aliases:
       - names
@@ -345,7 +345,7 @@ def main() -> None:
     """Entrypoint for the Ansible module."""
     argument_spec: Dict[str, Any] = {
         "file_list": dict(
-            type="list", elements="str", required=True, aliases=["names"]
+            type="list", elements="path", required=True, aliases=["names"]
         ),
         "follow": dict(type="bool", default=False),
         "get_checksum": dict(type="bool", default=False),

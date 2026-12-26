@@ -102,3 +102,30 @@ def test_invalid_name_fails(dirs, name):
     with pytest.raises(SystemExit):
         run({"a": 1}, name=name)
     assert not (dirs / "etc").exists()
+
+
+def test_fact_file_and_directory_are_not_group_writable(dirs):
+    """The executable .fact file (run as root by the setup module) and facts.d got 0775."""
+    run({"version": "1"})
+    assert os.stat(dirs / "facts.d" / "app.fact").st_mode & 0o777 == 0o755
+    assert os.stat(dirs / "facts.d").st_mode & 0o777 == 0o755
+
+
+def test_failed_write_keeps_the_old_fact_file(dirs, monkeypatch):
+    """The .fact file was rewritten in place first; when the cache write failed afterwards
+    the host had new facts with a stale cache. Now the .fact file is replaced last."""
+    run({"version": "1"})
+    from ansible_collections.bodsch.core.plugins.modules import facts as facts_module
+
+    def broken_dump(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(facts_module.json, "dump", broken_dump)
+        with pytest.raises(OSError):
+            run({"version": "2"})
+    assert gathered(dirs) == {"version": "1"}
+    assert not [p for p in os.listdir(dirs / "facts.d") if p != "app.fact"]
+
+    assert run({"version": "2"})["changed"] is True
+    assert gathered(dirs) == {"version": "2"}

@@ -179,3 +179,40 @@ def test_fail_on_error_false(home):
 def test_invalid_input_is_reported(home, entry, error):
     _m, result = run([entry])
     assert result["failed"] is True and error in result["results"][0]["error"]
+
+
+def test_heredoc_in_a_function_works(home):
+    """Function bodies were indented by two spaces: a heredoc terminator ("EOF") then
+    no longer stood at the start of the line and bash read the rest of the file into it."""
+    body = "cat <<EOF\nhello\nEOF\necho done"
+    run([user(functions=[{"name": "greet", "content": body}])])
+    out = subprocess.run(["bash", "-c", f". {home / '.bash_functions'}; greet"],
+                         capture_output=True, text=True, check=True).stdout
+    assert out == "hello\ndone\n"
+
+
+def test_symlinked_bashrc_stays_a_symlink(home):
+    """A .bashrc symlink (dotfile repository) was replaced by a regular file."""
+    target = home / "dotfiles" / "bashrc"
+    target.parent.mkdir()
+    target.write_text("# mine\n")
+    (home / ".bashrc").symlink_to(target)
+
+    run([user(aliases=[{"alias": "ll", "command": "ls -l"}])])
+
+    assert (home / ".bashrc").is_symlink()
+    assert BEGIN in target.read_text()
+
+
+def test_wrong_group_is_corrected(home, monkeypatch):
+    """With unchanged content a wrong owner/group was never fixed."""
+    other = [g for g in os.getgroups() if g != os.getgid()]
+    if not other:
+        pytest.skip("needs a second group")
+    run([user(aliases=[{"alias": "ll", "command": "ls -l"}])])
+    aliases = home / ".bash_aliases"
+    os.chown(aliases, -1, other[0])
+
+    _module, result = run([user(aliases=[{"alias": "ll", "command": "ls -l"}])])
+
+    assert result["changed"] is True and os.stat(aliases).st_gid == os.getgid()

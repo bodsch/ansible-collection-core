@@ -21,11 +21,13 @@ import os
 from typing import Any, Dict, Final, List
 
 from ansible.module_utils.basic import AnsibleModule
+from ansible_collections.bodsch.core.plugins.module_utils.module_results import finish
 from ansible_collections.bodsch.core.plugins.module_utils.checksum import Checksum
 from ansible_collections.bodsch.core.plugins.module_utils.directory import (
     create_directory,
 )
-from ansible_collections.bodsch.core.plugins.module_utils.file import chmod, remove_file
+from ansible_collections.bodsch.core.plugins.module_utils.atomic_file import AtomicFileWriter
+from ansible_collections.bodsch.core.plugins.module_utils.file import remove_file
 
 # ---------------------------------------------------------------------------------------
 
@@ -63,6 +65,8 @@ notes:
   - The module supports check mode.
   - Fact values are printed verbatim; shell syntax such as C($VAR) or C($(cmd)) in a value is not expanded.
     Fact files written by older versions of this module (which expanded it) are rewritten on the next run.
+  - The C(.fact) file is replaced atomically with mode C(0755); C(/etc/ansible/facts.d) gets C(0755).
+    Existing C(.fact) files keep their mode until they are rewritten.
   - The option O(facts) remains required to preserve the current module
     interface, even when O(state=absent).
 
@@ -264,7 +268,7 @@ class AnsibleFacts:
         Ensure that all required directories exist.
         """
         create_directory(self.cache_directory)
-        create_directory(self.FACTS_DIRECTORY, mode="0775")
+        create_directory(self.FACTS_DIRECTORY, mode="0755")
 
     def _remove_fact_files(self) -> Dict[str, Any]:
         """
@@ -396,17 +400,20 @@ class AnsibleFacts:
         """
         fact_script = self._render_fact_script(facts_data)
 
-        with open(self.facts_file, "w", encoding="utf-8") as file_handle:
-            file_handle.write(fact_script)
-
-        with open(self.json_file, "w", encoding="utf-8") as file_handle:
+        # Cache first, the .fact file last: if anything fails, the old .fact file stays
+        # complete and the next run sees that it is not current and writes it again.
+        with AtomicFileWriter(self.json_file) as file_handle:
             json.dump(facts_data, file_handle, indent=2, sort_keys=True)
 
-        chmod(self.facts_file, "0775")
         self.checksum.write_checksum(
             self.checksum_file,
             self.checksum.checksum(facts_data),
         )
+
+        # Executed by the setup module (as root): executable, not group-writable.
+        with AtomicFileWriter(self.facts_file) as file_handle:
+            os.fchmod(file_handle.fileno(), 0o755)
+            file_handle.write(fact_script)
 
 
 def main() -> None:
@@ -447,7 +454,7 @@ def main() -> None:
     result = obj.run()
 
     module.log(msg=f"= result: {result}")
-    module.exit_json(**result)
+    finish(module, result)
 
 
 if __name__ == "__main__":

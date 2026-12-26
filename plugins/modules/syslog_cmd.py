@@ -20,6 +20,7 @@ import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from ansible.module_utils.basic import AnsibleModule
+from ansible_collections.bodsch.core.plugins.module_utils.module_results import finish
 
 # ---------------------------------------------------------------------------------------
 
@@ -352,7 +353,7 @@ def main() -> None:
     module_wrapper = SyslogNgCmd(module)
     result = module_wrapper.run()
 
-    module.exit_json(**result)
+    finish(module, result)
 
 
 # import module snippets

@@ -124,14 +124,15 @@ jobs:
           python-version: "${{ matrix.python_version }}"
 
       # cryptography and jinja2 come with ansible-core; dnspython is needed by the
-      # dns_lookup tests (the "missing library" cases block it themselves)
+      # dns_lookup tests, dirsync by the sync_directory tests (the "missing library"
+      # cases block them themselves)
       - name: install ansible-core and test libraries
         run: |
           python -m pip install --upgrade pip
           if [ "${{ matrix.ansible_core }}" = "latest" ]; then
-            python -m pip install ansible-core dnspython
+            python -m pip install ansible-core dnspython dirsync
           else
-            python -m pip install "ansible-core~=${{ matrix.ansible_core }}.0" dnspython
+            python -m pip install "ansible-core~=${{ matrix.ansible_core }}.0" dnspython dirsync
           fi
 
       - name: ansible-test units

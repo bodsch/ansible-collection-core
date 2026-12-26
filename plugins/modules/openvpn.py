@@ -11,6 +11,7 @@ import os
 
 from ansible.module_utils import distro
 from ansible.module_utils.basic import AnsibleModule
+from ansible_collections.bodsch.core.plugins.module_utils.module_results import finish
 from ansible_collections.bodsch.core.plugins.module_utils.pem import first_certificate
 
 # ---------------------------------------------------------------------------------------
@@ -45,7 +46,8 @@ options:
     description:
       - Destination path for the generated OpenVPN static key.
       - Required with C(state=genkey), not used with C(state=create_user).
-    type: str
+      - An existing, non-empty key file is kept; use O(force=true) to generate a new one.
+    type: path
     required: false
 
   username:
@@ -80,6 +82,7 @@ options:
   force:
     description:
       - If enabled and C(creates) is set, removes the marker file before checking C(creates).
+      - With C(state=genkey), also replaces an existing key file. All clients need the new key afterwards.
     type: bool
     default: false
 
@@ -238,6 +241,10 @@ class OpenVPN(object):
         args = []
 
         if self.state == "genkey":
+            # A new ta.key locks out every client: keep an existing key unless forced.
+            if not self.force and os.path.isfile(self._secret) and os.path.getsize(self._secret) > 0:
+                return dict(changed=False, message="tls-auth key already exists")
+
             args.append(self._openvpn)
             args.append("--genkey")
             if self.distribution.lower() == "ubuntu" and self.version == "20.04":
@@ -385,7 +392,7 @@ def main():
     args = dict(
         state=dict(default="genkey", choices=["genkey", "create_user"]),
         force=dict(required=False, default=False, type="bool"),
-        secret=dict(required=False, type="str", no_log=False),
+        secret=dict(required=False, type="path", no_log=False),
         username=dict(required=False, type="str"),
         easyrsa_directory=dict(required=False, type="str"),
         destination_directory=dict(required=False, type="str"),
@@ -406,7 +413,7 @@ def main():
 
     module.log(msg="= result: {}".format(result))
 
-    module.exit_json(**result)
+    finish(module, result)
 
 
 # import module snippets

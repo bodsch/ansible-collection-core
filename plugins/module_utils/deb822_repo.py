@@ -278,14 +278,26 @@ class Deb822RepoManager:
 
         if check_mode:
             return True, "check_mode: would run apt-get update"
-        rc, out, err = self._m.run_command(
-            ["apt-get", "update"],
-            check_rc=False,
-            environ_update={"DEBIAN_FRONTEND": "noninteractive"},
-        )
+        rc, out, err = self.run_apt_update()
         if rc != 0:
             self._m.fail_json(msg=f"apt-get update failed (rc={rc}): {err or out}")
         return True, out.strip()
+
+    def run_apt_update(self) -> Tuple[int, str, str]:
+        """
+        Run ``apt-get update`` non-interactively and return its result without failing.
+
+        Fails the module only if ``apt-get`` is not installed.
+
+        Returns:
+            Tuple ``(rc, stdout, stderr)``.
+        """
+        apt_get = self._m.get_bin_path("apt-get", True)
+        return self._m.run_command(
+            [apt_get, "update"],
+            check_rc=False,
+            environ_update={"DEBIAN_FRONTEND": "noninteractive"},
+        )
 
     def remove_key(
         self,
@@ -441,7 +453,10 @@ class Deb822RepoManager:
         # Format examples:
         #   debsuryorg-archive-keyring:amd64: /usr/share/keyrings/debsuryorg-archive-keyring.gpg
         #   somepkg: /etc/apt/keyrings/some.gpg
+        #   diversion by dash from: /bin/sh      (skipped: not an owner)
         for line in (ln.strip() for ln in out.splitlines() if ln.strip()):
+            if line.startswith("diversion by "):
+                continue
             pkg_part = line.split(": ", 1)[0].strip()  # keeps optional ":amd64"
             if pkg_part:
                 return pkg_part
@@ -1103,7 +1118,7 @@ class Deb822RepoManager:
         """
         Determine a likely keyring file path contained in a ``.deb`` package.
 
-        The method scans the package file list for ``.gpg`` files under typical keyring directories
+        The method scans the package file list for ``.gpg`` / ``.asc`` files under typical keyring directories
         and chooses a stable, preferred candidate.
 
         Args:
@@ -1125,7 +1140,7 @@ class Deb822RepoManager:
             if not parts:
                 continue
             p = parts[-1]
-            if p.endswith(".gpg") and (
+            if p.endswith((".gpg", ".asc")) and (
                 p.startswith("./usr/share/keyrings/")
                 or p.startswith("./etc/apt/keyrings/")
             ):
@@ -1137,9 +1152,13 @@ class Deb822RepoManager:
                     "Set key.deb_keyring_path explicitly."
                 )
             )
-        # Prefer /usr/share/keyrings
+        # Prefer /usr/share/keyrings, then binary (.gpg) over armored (.asc) keyrings.
         candidates.sort(
-            key=lambda x: (0 if x.startswith("/usr/share/keyrings/") else 1, x)
+            key=lambda x: (
+                0 if x.startswith("/usr/share/keyrings/") else 1,
+                0 if x.endswith(".gpg") else 1,
+                x,
+            )
         )
         return candidates[0]
 

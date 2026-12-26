@@ -5,6 +5,16 @@
   when:
     - ansible_facts.service_mgr == 'systemd'
 
+# Handlers run in the order they are defined here, not in notify order:
+# validate first, so a broken configuration fails before reload/restart.
+- name: validate syslog-ng config
+  bodsch.core.syslog_cmd:
+    parameters:
+      - --syntax-only
+  check_mode: true
+  when:
+    - not ansible_check_mode
+
 - name: reload syslog-ng
   ansible.builtin.service:
     name: '{{ syslog_unit_file }}'
@@ -20,14 +30,6 @@
   when:
     - not ansible_check_mode
     - systemd_facts["ansible_facts"]["services"][syslog_unit_file + ".service"]["state"] | default('not-found') == "stopped"
-
-- name: validate syslog-ng config
-  bodsch.core.syslog_cmd:
-    parameters:
-      - --syntax-only
-  check_mode: true
-  when:
-    - not ansible_check_mode
 
 - name: restart systemd-journald
   ansible.builtin.service:

@@ -96,8 +96,10 @@ def test_explicit_key_sizes(tmp_path, easyrsa_bin):
 def test_stops_at_the_first_failed_step(tmp_path, easyrsa_bin):
     easyrsa_bin.fail.add("gen-req")
     result = run(tmp_path)
-    assert result.result["failed"] is True
+    assert result.failed
     assert steps(result) == ORDER[:ORDER.index("gen-req") + 1]
+    # without msg Ansible only showed "Module failed: Unknown error."
+    assert "gen-req" in result.result["msg"]
 
 
 def test_req_cn_server_is_required(tmp_path, easyrsa_bin):

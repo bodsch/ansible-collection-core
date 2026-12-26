@@ -22,6 +22,7 @@ from typing import (
 )
 
 from ansible.module_utils.basic import AnsibleModule
+from ansible_collections.bodsch.core.plugins.module_utils.module_results import finish
 
 __metaclass__ = type
 
@@ -83,6 +84,7 @@ notes:
   - This module does not support check mode.
   - Whether a package is installed is checked with C(pacman --deptest), so names that
     are provided by another package (for example C(sh) by C(bash)) count as installed.
+  - A package group counts as installed when all of its members are installed.
   - C(yay) refuses to run as the C(root) user. The module is intended to run as a
     non-root build user, for example via C(become_user).
   - The build user must be allowed to install and remove packages, which C(yay)
@@ -411,7 +413,39 @@ class Yay:
         _rc, out, _err = self._exec(args, check=False)
 
         missing = {line.strip() for line in out.splitlines() if line.strip()}
-        return {name for name in names if name not in missing}
+        installed = {name for name in names if name not in missing}
+
+        # --deptest does not know groups: a group counts as installed when all members are.
+        return installed | self._installed_groups(sorted(missing))
+
+    def _installed_groups(self, names: Sequence[str]) -> Set[str]:
+        """
+        Return the subset of ``names`` that are package groups with all members installed.
+
+        "pacman --sync --groups <names...>" prints "<group> <member>" per member and only
+        complains (rc 1) about names that are no group.
+        """
+        if not names:
+            return set()
+
+        args: List[str] = [self.pacman_binary or "pacman", "--sync", "--groups"] + list(names)
+        _rc, out, _err = self._exec(args, check=False)
+
+        members: Dict[str, List[str]] = {}
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) == 2:
+                members.setdefault(parts[0], []).append(parts[1])
+
+        if not members:
+            return set()
+
+        all_members = sorted({m for group in members.values() for m in group})
+        args = [self.pacman_binary or "pacman", "--deptest"] + all_members
+        _rc, out, _err = self._exec(args, check=False)
+        missing = {line.strip() for line in out.splitlines() if line.strip()}
+
+        return {group for group, group_members in members.items() if not missing.intersection(group_members)}
 
     def _query_upgradable(self, names: Sequence[str]) -> Set[str]:
         """
@@ -491,7 +525,7 @@ def main() -> None:
 
     module.log(msg=f"= result: {result}")
 
-    module.exit_json(**result)
+    finish(module, result)
 
 
 # import module snippets

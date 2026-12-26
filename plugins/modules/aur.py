@@ -28,6 +28,7 @@ from typing import (
 )
 
 from ansible.module_utils.basic import AnsibleModule
+from ansible_collections.bodsch.core.plugins.module_utils.module_results import finish
 from ansible.module_utils.urls import open_url
 
 __metaclass__ = type
@@ -88,6 +89,8 @@ options:
 
 notes:
   - This module does not support check mode.
+  - An installed VCS package (PKGBUILD with a C(pkgver()) function, e.g. C(*-git)) is not rebuilt
+    automatically; remove it first (or use an AUR helper) to update it.
   - The install path is intended to run as a non-root build user, for example via
     C(become_user).
   - The build user must have the required tooling available, including permission
@@ -222,6 +225,8 @@ class AnsibleModuleLike(Protocol):
 
 
 _PACMAN_Q_RE = re.compile(r"^(?P<name>\S+)\s+(?P<ver>\S+)\s*$", re.MULTILINE)
+# "pkgver() {" marks a VCS package whose version is computed at build time.
+_PKGBUILD_PKGVER_FUNC_RE = re.compile(r"^\s*pkgver\s*\(\s*\)", re.MULTILINE)
 _PKGBUILD_PKGVER_RE = re.compile(r"^pkgver=(?P<version>.*)\s*$", re.MULTILINE)
 _PKGBUILD_EPOCH_RE = re.compile(r"^epoch=(?P<epoch>.*)\s*$", re.MULTILINE)
 _SRCINFO_PKGVER_RE = re.compile(r"^\s*pkgver\s*=\s*(?P<version>.*)\s*$", re.MULTILINE)
@@ -461,7 +466,7 @@ class Aur:
                         False,
                     )
 
-                up_to_date = self._already_installed(
+                up_to_date = self._vcs_installed(build_dir) or self._already_installed(
                     *self._read_upstream_metadata(build_dir)
                 )
                 if up_to_date:
@@ -512,7 +517,7 @@ class Aur:
             if not os.path.exists(pkgbuild_file):
                 return (1, "", "Unable to find PKGBUILD.", False)
 
-            up_to_date = self._already_installed(
+            up_to_date = self._vcs_installed(os.getcwd()) or self._already_installed(
                 *self._read_upstream_metadata(os.getcwd()),
                 installed_version=installed_version,
             )
@@ -759,6 +764,31 @@ class Aur:
 
         return v
 
+    def _vcs_installed(self, build_dir: str) -> Optional[str]:
+        """
+        Treat an installed VCS package (PKGBUILD with a pkgver() function) as up to date.
+
+        pkgver() computes the real version at build time (e.g. from git describe); the
+        static pkgver in PKGBUILD/.SRCINFO is older and would never match the installed
+        version, so the package would be rebuilt on every run.
+
+        Returns:
+          The idempotency message if such a package is installed, otherwise None.
+        """
+        if not self._installed_version_full:
+            return None
+        try:
+            with open(os.path.join(build_dir, "PKGBUILD"), "r", encoding="utf-8") as fh:
+                pkgbuild = fh.read()
+        except OSError:
+            return None
+        if not _PKGBUILD_PKGVER_FUNC_RE.search(pkgbuild):
+            return None
+        return (
+            f"Version {self._installed_version_full} is installed "
+            "(VCS package with pkgver(): not rebuilt automatically)."
+        )
+
     def _already_installed(
         self,
         pkgver: str,
@@ -858,7 +888,7 @@ def main() -> None:
 
     module.log(msg=f"= result: {result}")
 
-    module.exit_json(**result)
+    finish(module, result)
 
 
 # import module snippets

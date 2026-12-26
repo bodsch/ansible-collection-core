@@ -272,3 +272,48 @@ def test_key_deb_check_mode_when_up_to_date(mng, served, tmp_path):
     mng.ensure_key(key_cfg=cfg, check_mode=False)
 
     assert mng.ensure_key(key_cfg=cfg, check_mode=True).changed is False
+
+
+# --- dpkg ownership / keyring paths inside a .deb ---------------------------------------
+
+
+class OutputModule(AptModule):
+    """Returns a fixed stdout for every command."""
+
+    def __init__(self, tmpdir, out):
+        super().__init__(tmpdir)
+        self.out = out
+
+    def run_command(self, cmd, check_rc=False, **kwargs):
+        self.commands.append(cmd)
+        return 0, self.out, ""
+
+
+def test_dpkg_owner_skips_diversion_lines(tmp_path):
+    """Real `dpkg-query -S /bin/sh` on Debian: the diversion lines came first and
+    "diversion by dash from" was taken as the owning package."""
+    out = ("diversion by dash from: /bin/sh\n"
+           "diversion by dash to: /bin/sh.distrib\n"
+           "dash: /bin/sh\n")
+    mng = Deb822RepoManager(OutputModule(tmp_path, out))
+    assert mng._dpkg_owns_path("/bin/sh") == "dash"
+
+
+def test_dpkg_owner_with_architecture(tmp_path):
+    out = "debsuryorg-archive-keyring:amd64: /usr/share/keyrings/debsuryorg-archive-keyring.gpg\n"
+    mng = Deb822RepoManager(OutputModule(tmp_path, out))
+    assert mng._dpkg_owns_path("/usr/share/keyrings/x.gpg") == "debsuryorg-archive-keyring:amd64"
+
+
+def test_keyring_in_deb_may_be_armored(tmp_path):
+    """Only *.gpg was found; packages shipping an armored *.asc keyring failed."""
+    out = "-rw-r--r-- root/root 3000 2024-01-01 00:00 ./usr/share/keyrings/example-archive-keyring.asc\n"
+    mng = Deb822RepoManager(OutputModule(tmp_path, out))
+    assert mng._find_keyring_path_in_deb("x.deb") == "/usr/share/keyrings/example-archive-keyring.asc"
+
+
+def test_keyring_in_deb_prefers_gpg(tmp_path):
+    out = ("-rw-r--r-- root/root 3000 2024-01-01 00:00 ./usr/share/keyrings/example.asc\n"
+           "-rw-r--r-- root/root 1200 2024-01-01 00:00 ./usr/share/keyrings/example.gpg\n")
+    mng = Deb822RepoManager(OutputModule(tmp_path, out))
+    assert mng._find_keyring_path_in_deb("x.deb") == "/usr/share/keyrings/example.gpg"

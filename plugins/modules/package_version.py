@@ -11,6 +11,7 @@ import re
 
 from ansible.module_utils import distro
 from ansible.module_utils.basic import AnsibleModule, missing_required_lib
+from ansible_collections.bodsch.core.plugins.module_utils.module_results import finish
 
 __metaclass__ = type
 
@@ -27,6 +28,9 @@ short_description: Attempts to determine the version of a package to be installe
 description:
     - Attempts to determine the version of a package to be installed or already installed.
     - Supports apt, pacman, dnf (or yum) as package manager.
+    - With apt, C(state=available) refreshes the package lists first (C(apt-get update)); if that
+      fails (no root, no network), the existing lists are used and a warning is shown.
+      C(state=installed) does not refresh them.
 
 options:
   state:
@@ -227,14 +231,18 @@ class PackageVersion(object):
 
         cache = apt.cache.Cache()
 
+        # The installed version needs no package lists; only C(available) refreshes them.
+        if self.state == "available":
+            try:
+                cache.update()
+            except Exception as error:
+                # No root, no network or a locked list directory: use the existing lists.
+                self.module.warn(f"apt-get update failed, using the existing package lists: {error}")
+
         try:
-            cache.update()
             cache.open()
-        except SystemError as error:
-            self.module.log(msg=f"error         : {error}")
-            return False, None, f"package {self.package_name} is not installed"
         except Exception as error:
-            self.module.log(msg=f"error         : {error}")
+            self.module.fail_json(msg=f"could not open the apt cache: {error}")
 
         try:
             pkg = cache[self.package_name]
@@ -407,7 +415,7 @@ def main():
 
     module.log(msg=f"= result : '{result}'")
 
-    module.exit_json(**result)
+    finish(module, result)
 
 
 # import module snippets

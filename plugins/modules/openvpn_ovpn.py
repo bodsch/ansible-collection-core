@@ -23,6 +23,7 @@ import hashlib
 import os
 
 from ansible.module_utils.basic import AnsibleModule
+from ansible_collections.bodsch.core.plugins.module_utils.module_results import finish
 from ansible_collections.bodsch.core.plugins.module_utils.pem import first_certificate
 
 # ---------------------------------------------------------------------------------------
@@ -39,7 +40,9 @@ description:
   - Creates an inline OpenVPN client configuration file (C(.ovpn)) containing embedded client key and certificate.
   - The client key and certificate are read from an Easy-RSA PKI structure (C(pki/private/<user>.key) and C(pki/issued/<user>.crt)).
   - Uses a Jinja2 template file (C(/etc/openvpn/client.ovpn.template)) to render the final config.
-  - Writes a SHA256 checksum sidecar file (C(.<user>.ovpn.sha256)) to support basic change detection.
+  - Renders the configuration on every run and rewrites the C(.ovpn) only if its content differs
+    (renewed certificate, changed template or manual edits).
+  - Still writes a SHA256 checksum sidecar file (C(.<user>.ovpn.sha256)) for compatibility.
   - Can remove both the generated C(.ovpn) and checksum file.
 
 options:
@@ -84,6 +87,7 @@ options:
   creates:
     description:
       - With C(state=present), the module returns early with no changes if this path exists.
+        A renewed certificate is then not picked up.
       - With C(state=absent), this marker file is removed together with the generated files.
     type: path
     required: false
@@ -177,7 +181,7 @@ class OpenVPNOvpn(object):
     """
     Manage creation and removal of inline OpenVPN client configuration files.
 
-    The class resolves all relevant paths, validates checksum state, creates
+    The class resolves all relevant paths, creates
     rendered ``.ovpn`` files from client credentials, and removes generated
     artifacts when requested.
     """
@@ -222,7 +226,7 @@ class OpenVPNOvpn(object):
         Execute the requested module workflow.
 
         The method optionally changes into the configured working directory,
-        validates checksum state, applies force handling, honors the optional
+        applies force handling, honors the optional
         marker file, and dispatches to the requested present or absent action.
 
         Returns:
@@ -232,8 +236,6 @@ class OpenVPNOvpn(object):
 
         if self._chdir:
             os.chdir(self._chdir)
-
-        self.__validate_checksums()
 
         if self.force:
             self.module.log(msg="force mode ...")
@@ -258,7 +260,7 @@ class OpenVPNOvpn(object):
         Create the inline OpenVPN client configuration file.
 
         The method reads the client key and certificate from the Easy-RSA PKI,
-        renders the fixed client template, writes the resulting ``.ovpn`` file,
+        renders the fixed client template, writes the ``.ovpn`` file if its content differs,
         creates the checksum sidecar file, and sets file permissions to
         ``0600``.
 
@@ -266,52 +268,54 @@ class OpenVPNOvpn(object):
             dict: Result dictionary describing whether the configuration was
             created successfully or why creation failed.
         """
-        if os.path.exists(self.dst_file):
-            return dict(
-                failed=False,
-                changed=False,
-                message=f"ovpn file {self.dst_file} exists.",
-            )
-
-        if os.path.exists(self.key_file) and os.path.exists(self.crt_file):
-            from jinja2 import Template
-
-            with open(self.key_file, "r") as k_file:
-                k_data = k_file.read().rstrip("\n")
-
-            try:
-                cert = first_certificate(self.crt_file)
-            except ValueError as exc:
-                self.module.fail_json(msg=f"invalid client certificate: {exc}")
-
-            tpl = "/etc/openvpn/client.ovpn.template"
-
-            with open(tpl) as file_:
-                tm = Template(file_.read())
-
-            d = tm.render(key=k_data, cert=cert)
-
-            # The file holds the client's private key: create it with 0600, so it is
-            # never readable by others, not even until a later chmod.
-            fd = os.open(self.dst_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w") as fp:
-                fp.write(d)
-            os.chmod(self.dst_file, 0o600)
-
-            self.__create_checksum_file(self.dst_file, self.dst_checksum_file)
-
-            return dict(
-                failed=False,
-                changed=True,
-                message=f"ovpn file successful written as {self.dst_file}.",
-            )
-
-        else:
+        if not (os.path.exists(self.key_file) and os.path.exists(self.crt_file)):
             return dict(
                 failed=True,
                 changed=False,
                 message=f"can not find key or certfile for user {self._username}.",
             )
+
+        from jinja2 import Template
+
+        with open(self.key_file, "r") as k_file:
+            k_data = k_file.read().rstrip("\n")
+
+        try:
+            cert = first_certificate(self.crt_file)
+        except ValueError as exc:
+            self.module.fail_json(msg=f"invalid client certificate: {exc}")
+
+        tpl = "/etc/openvpn/client.ovpn.template"
+        with open(tpl) as file_:
+            tm = Template(file_.read())
+
+        d = tm.render(key=k_data, cert=cert)
+
+        # Compare with the rendered content: a renewed certificate, a changed template
+        # or a manual edit all lead to a rewrite.
+        if os.path.exists(self.dst_file):
+            with open(self.dst_file, "r") as current:
+                if current.read() == d:
+                    return dict(
+                        failed=False,
+                        changed=False,
+                        message=f"ovpn file {self.dst_file} is up to date.",
+                    )
+
+        # The file holds the client's private key: create it with 0600, so it is
+        # never readable by others, not even until a later chmod.
+        fd = os.open(self.dst_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as fp:
+            fp.write(d)
+        os.chmod(self.dst_file, 0o600)
+
+        self.__create_checksum_file(self.dst_file, self.dst_checksum_file)
+
+        return dict(
+            failed=False,
+            changed=True,
+            message=f"ovpn file successful written as {self.dst_file}.",
+        )
 
     def __remove_ovpn_config(self):
         """
@@ -343,41 +347,6 @@ class OpenVPNOvpn(object):
             changed=True,
             message=f"ovpn file {self.dst_file} successful removed.",
         )
-
-    def __validate_checksums(self):
-        """
-        Validate the checksum of the generated client configuration file.
-
-        If the checksum sidecar file is missing but the destination file exists,
-        the checksum file is created automatically.
-
-        Returns:
-            bool: C(True) when the current checksum matches the stored checksum,
-            otherwise C(False).
-        """
-        dst_checksum = None
-        dst_old_checksum = None
-
-        if os.path.exists(self.dst_file):
-            with open(self.dst_file, "r") as d:
-                dst_data = d.read().rstrip("\n")
-                dst_checksum = self.__checksum(dst_data)
-
-        if os.path.exists(self.dst_checksum_file):
-            with open(self.dst_checksum_file, "r") as f:
-                dst_old_checksum = f.readlines()[0]
-        else:
-            if dst_checksum is not None:
-                dst_old_checksum = self.__create_checksum_file(
-                    self.dst_file, self.dst_checksum_file
-                )
-
-        if dst_checksum is None or dst_old_checksum is None:
-            valid = False
-        else:
-            valid = dst_checksum == dst_old_checksum
-
-        return valid
 
     def __create_checksum_file(self, filename, checksumfile):
         """
@@ -440,7 +409,7 @@ def main():
 
     module.log(msg=f"= result: {result}")
 
-    module.exit_json(**result)
+    finish(module, result)
 
 
 # import module snippets

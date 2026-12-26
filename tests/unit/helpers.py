@@ -286,7 +286,8 @@ def run_module_main(module, args):
         raise ModuleExit(kwargs, failed=False)
 
     def fail_json(self, msg, **kwargs):
-        raise ModuleExit(dict(kwargs, msg=msg), failed=True)
+        # The real fail_json also puts failed=True into the output.
+        raise ModuleExit(dict(kwargs, msg=msg, failed=True), failed=True)
 
     with _module_args(args), \
             mock.patch.object(basic.AnsibleModule, "exit_json", exit_json), \

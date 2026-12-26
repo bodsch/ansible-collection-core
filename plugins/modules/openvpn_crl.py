@@ -10,6 +10,7 @@ from __future__ import absolute_import, division, print_function
 import os
 
 from ansible.module_utils.basic import AnsibleModule, missing_required_lib
+from ansible_collections.bodsch.core.plugins.module_utils.module_results import finish
 from ansible.module_utils.common.text.converters import to_native
 from ansible_collections.bodsch.core.plugins.module_utils.crypto_utils import (
     CRYPTOGRAPHY_IMPORT_ERROR,
@@ -464,7 +465,7 @@ def main():
 
     module.log(msg=f"= result: {result}")
 
-    module.exit_json(**result)
+    finish(module, result)
 
 
 if __name__ == "__main__":

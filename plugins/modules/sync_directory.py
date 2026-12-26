@@ -23,6 +23,7 @@ import traceback
 from typing import Any, Deque, Dict, List, Optional, Tuple
 
 from ansible.module_utils.basic import AnsibleModule, missing_required_lib
+from ansible_collections.bodsch.core.plugins.module_utils.module_results import finish
 
 try:
     import dirsync
@@ -499,7 +500,7 @@ def main() -> None:
     result = module_wrapper.run()
 
     module.log(msg=f"= result: {result}")
-    module.exit_json(**result)
+    finish(module, result)
 
 
 if __name__ == "__main__":

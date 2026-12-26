@@ -7,6 +7,7 @@
 
 from __future__ import absolute_import, division, print_function
 
+import os
 from typing import Any, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
 
 from ansible.module_utils.basic import AnsibleModule
@@ -41,7 +42,7 @@ options:
     default: present
   dest:
     description: "Full path of the .sources file. If omitted, computed from filename/name."
-    type: str
+    type: path
   filename:
     description: "Filename under /etc/apt/sources.list.d/ (must end with .sources)."
     type: str
@@ -76,7 +77,7 @@ options:
     default: true
   signed_by:
     description: "Absolute path to a keyring file used as Signed-By. If omitted and key.method is download/deb, derived from key config."
-    type: str
+    type: path
   key:
     description: "Key import configuration."
     type: dict
@@ -114,7 +115,10 @@ options:
         description: "Explicit keyring path provided by that .deb (if auto-detection is not possible)."
         type: str
   update_cache:
-    description: "Run apt-get update if repo/key changed."
+    description:
+      - Run C(apt-get update) if the repository file or the key changed (also for C(state=absent)).
+      - If the update fails after a change of the repository file, the previous file is restored
+        (a new file is removed) and the module fails, so the next run tries again.
     type: bool
     default: false
 
@@ -338,6 +342,9 @@ class AptSources:
         messages.extend(key_res.messages)
         changed = changed or key_res.changed
 
+        if self.update_cache and changed:
+            messages.append(self._update_cache(mng, check_mode))
+
         return dict(
             changed=changed,
             repo_path=repo_path,
@@ -356,6 +363,12 @@ class AptSources:
 
         signed_by: Optional[str] = self.signed_by or key_res.key_path
 
+        # Kept to undo the change if apt-get update fails afterwards.
+        previous: Optional[bytes] = None
+        if os.path.isfile(repo_path):
+            with open(repo_path, "rb") as fh:
+                previous = fh.read()
+
         repo_res = mng.ensure_repo_file(
             repo_path=repo_path,
             spec=self._spec(signed_by),
@@ -369,11 +382,8 @@ class AptSources:
 
         # Update the cache only if something changed
         if self.update_cache and changed:
-            _changed, out = mng.apt_update(check_mode=check_mode)
-            if check_mode:
-                messages.append(out)
-            else:
-                messages.append("apt-get update executed")
+            restore = (lambda: self._restore(repo_path, previous)) if repo_res.changed else None
+            messages.append(self._update_cache(mng, check_mode, restore))
 
         return dict(
             changed=changed,
@@ -381,6 +391,36 @@ class AptSources:
             key_path=signed_by,
             messages=messages,
         )
+
+    def _update_cache(self, mng: Deb822RepoManager, check_mode: bool, restore=None) -> str:
+        """
+        Run apt-get update; on failure call ``restore`` and fail the module.
+
+        Restoring the previous repository file keeps apt usable on the host and makes the
+        next run detect the change again, so the update is retried.
+        """
+        if check_mode:
+            return "check_mode: would run apt-get update"
+
+        rc, out, err = mng.run_apt_update()
+        if rc != 0:
+            note = ""
+            if restore is not None:
+                restore()
+                note = " The repository file was restored to its previous state."
+            self.module.fail_json(msg=f"apt-get update failed (rc={rc}): {(err or out).strip()}{note}")
+
+        return "apt-get update executed"
+
+    @staticmethod
+    def _restore(repo_path: str, previous: Optional[bytes]) -> None:
+        """Put back the previous content of ``repo_path``, or remove a newly created file."""
+        if previous is None:
+            if os.path.exists(repo_path):
+                os.remove(repo_path)
+            return
+        with open(repo_path, "wb") as fh:
+            fh.write(previous)
 
     def _ensure_sources_path(
         self,
@@ -423,7 +463,7 @@ def main() -> None:
     args = dict(
         name=dict(type="str", required=True),
         state=dict(type="str", choices=["present", "absent"], default="present"),
-        dest=dict(type="str", required=False),
+        dest=dict(type="path", required=False),
         filename=dict(type="str", required=False),
         types=dict(type="list", elements="str", default=["deb"]),
         uris=dict(type="list", elements="str", required=True),
@@ -431,7 +471,7 @@ def main() -> None:
         components=dict(type="list", elements="str", default=[]),
         architectures=dict(type="list", elements="str", default=[]),
         enabled=dict(type="bool", default=True),
-        signed_by=dict(type="str", required=False),
+        signed_by=dict(type="path", required=False),
         # public signing keys and keyring paths, not secrets
         key=dict(
             type="dict",

@@ -21,6 +21,7 @@ import re
 from typing import Dict, List, Optional, Pattern
 
 from ansible.module_utils.basic import AnsibleModule
+from ansible_collections.bodsch.core.plugins.module_utils.module_results import finish
 
 __metaclass__ = type
 
@@ -78,6 +79,7 @@ notes:
   - Only files matching the Ansible backup filename pattern C(<file>.<pid>.<YYYY-MM-DD@HH:MM:SS>~)
     (written by C(backup=true)) are considered; the pid is optional.
   - Backups are grouped by the full original file name and ordered by the timestamp in the name.
+  - If a backup cannot be removed, the others are still removed and the module fails with a list of the errors.
 """
 
 EXAMPLES = r"""
@@ -172,6 +174,7 @@ class RemoveAnsibleBackups(object):
         self.verbose: Optional[bool] = module.params.get("verbose")
         self.path: str = module.params.get("path")
         self.hold: int = module.params.get("hold")
+        self.errors: List[str] = []
 
         if self.hold < 0:
             module.fail_json(msg=f"hold must be 0 or greater, got {self.hold}.")
@@ -195,9 +198,19 @@ class RemoveAnsibleBackups(object):
         backups = self.find_backup_files()
         removed = self.remove_backups(backups)
 
+        # Drop groups whose removals all failed.
+        removed = {k: v for k, v in removed.items() if v}
+
         if len(removed) > 0:
             changed = True
             removed_result = removed
+
+        if self.errors:
+            self.module.fail_json(
+                msg="Some backups could not be removed: " + "; ".join(self.errors),
+                changed=changed,
+                removed=removed_result,
+            )
 
         return dict(failed=failed, changed=changed, removed=removed_result)
 
@@ -293,7 +306,12 @@ class RemoveAnsibleBackups(object):
                     self.module.log(msg=f"CHECK MODE - remove {backup_file}")
                 else:
                     self.module.log(msg=f"  - remove {backup_file}")
-                    os.remove(backup_file)
+                    try:
+                        os.remove(backup_file)
+                    except OSError as exc:
+                        # Go on with the others; run() fails with the collected errors.
+                        self.errors.append(f"{backup_file}: {exc.strerror}")
+                        continue
 
                 removed_backups[original_file].append(backup_file)
 
@@ -333,7 +351,7 @@ def main() -> None:
     result = module_wrapper.run()
 
     module.log(msg=f"= result: {result}")
-    module.exit_json(**result)
+    finish(module, result)
 
 
 # import module snippets

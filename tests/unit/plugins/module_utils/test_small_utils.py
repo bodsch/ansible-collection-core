@@ -8,7 +8,7 @@
 - lists.py: compare_two_lists, find_in_list
 - file.py: create_link, remove_file, chmod
 - cache/cache_valid.py: cache_valid
-- module_results.py: results (46 importers)
+- module_results.py: results (46 importers), finish
 - validate.py: validate
 """
 
@@ -137,3 +137,38 @@ def test_results():
 )
 def test_validate(value, expected):
     assert validate(value, "d") == expected
+
+
+# --- module_results.finish ---------------------------------------------------------------
+
+
+class _ExitModule:
+    def __init__(self):
+        self.exited = self.failed = None
+
+    def exit_json(self, **kwargs):
+        self.exited = kwargs
+
+    def fail_json(self, msg, **kwargs):
+        self.failed = dict(kwargs, msg=msg)
+
+
+@pytest.mark.parametrize("result, msg", [
+    ({"failed": True, "msg": "boom", "rc": 2}, "boom"),
+    ({"failed": True, "message": "can not find key"}, "can not find key"),  # openvpn/openvpn_ovpn use "message"
+    ({"failed": True}, "The module failed without a message."),
+])
+def test_finish_fails_with_a_message(result, msg):
+    """exit_json(failed=True) without msg showed only "Module failed: Unknown error."."""
+    from ansible_collections.bodsch.core.plugins.module_utils.module_results import finish
+    module = _ExitModule()
+    finish(module, dict(result))
+    assert module.exited is None
+    assert module.failed["msg"] == msg and "failed" not in module.failed
+
+
+def test_finish_exits_on_success():
+    from ansible_collections.bodsch.core.plugins.module_utils.module_results import finish
+    module = _ExitModule()
+    finish(module, {"failed": False, "changed": True, "msg": "ok"})
+    assert module.failed is None and module.exited == {"failed": False, "changed": True, "msg": "ok"}
