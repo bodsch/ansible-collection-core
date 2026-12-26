@@ -153,6 +153,9 @@ class EasyRSA:
         if self.validate_ca():
             return (0, False, "CA already created")
 
+        if not self.req_cn_ca:
+            return (1, False, "req_cn_ca is required to build a new CA")
+
         args: List[str] = []
         args.append(self.easyrsa)
         args.append("--batch")

@@ -1,7 +1,9 @@
 #!/usr/bin/python
 # -*- coding: utf-8 -*-
 
-# (c) 2022, Bodo Schulz <bodo@boone-schulz.de>
+# (c) 2022-2026, Bodo Schulz <bodo@boone-schulz.de>
+# Apache-2.0 (see LICENSE or https://opensource.org/license/apache-2-0)
+# SPDX-License-Identifier: Apache-2.0
 
 from __future__ import absolute_import, division, print_function
 
@@ -41,20 +43,22 @@ options:
 
   secret:
     description:
-      - Destination path for the generated OpenVPN static key when C(state=genkey).
-      - Required by the module interface even if C(state=create_user).
+      - Destination path for the generated OpenVPN static key.
+      - Required with C(state=genkey), not used with C(state=create_user).
     type: str
-    required: true
+    required: false
 
   username:
     description:
-      - Client username to create when C(state=create_user).
+      - Client username to create.
+      - Required with C(state=create_user).
     type: str
     required: false
 
   destination_directory:
     description:
-      - Target directory where the generated client configuration C(<username>.ovpn) is written when C(state=create_user).
+      - Target directory where the generated client configuration C(<username>.ovpn) is written.
+      - Required with C(state=create_user).
     type: str
     required: false
 
@@ -89,6 +93,17 @@ notes:
   - Check mode is not supported.
   - For Ubuntu 20.04, the module uses the legacy C(--genkey --secret <file>) variant; other systems use C(--genkey secret <file>).
 
+attributes:
+  check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
+    support: none
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: posix
 requirements:
   - C(openvpn) binary available on the target for C(state=genkey).
   - C(easyrsa) binary and a working Easy-RSA PKI for C(state=create_user).
@@ -117,7 +132,6 @@ EXAMPLES = r"""
 - name: Create Easy-RSA client and write inline .ovpn
   bodsch.core.openvpn:
     state: create_user
-    secret: /dev/null              # required by module interface, not used here
     username: alice
     destination_directory: /etc/openvpn/clients
     chdir: /etc/easy-rsa
@@ -125,7 +139,6 @@ EXAMPLES = r"""
 - name: Create user only if marker does not exist
   bodsch.core.openvpn:
     state: create_user
-    secret: /dev/null
     username: bob
     destination_directory: /etc/openvpn/clients
     chdir: /etc/easy-rsa
@@ -192,8 +205,9 @@ class OpenVPN(object):
         self._creates = module.params.get("creates", None)
         self._destination_directory = module.params.get("destination_directory", None)
 
-        self._openvpn = module.get_bin_path("openvpn", True)
-        self._easyrsa = module.get_bin_path("easyrsa", True)
+        # Only the binary of the requested state is required.
+        self._openvpn = module.get_bin_path("openvpn", True) if self.state == "genkey" else None
+        self._easyrsa = module.get_bin_path("easyrsa", True) if self.state == "create_user" else None
 
         self.distribution = distro.id()
         self.version = distro.version()
@@ -248,11 +262,7 @@ class OpenVPN(object):
         result["result"] = "{}".format(out.rstrip())
 
         if rc == 0:
-            force_mode = "0600"
-            if isinstance(force_mode, str):
-                mode = int(force_mode, base=8)
-
-            os.chmod(self._secret, mode)
+            os.chmod(self._secret, 0o600)
 
             result["changed"] = True
         else:
@@ -321,14 +331,12 @@ class OpenVPN(object):
                     self._destination_directory, "{}.ovpn".format(self._username)
                 )
 
-                with open(destination, "w") as fp:
+                # The file holds the client's private key: create it with 0600, so it is
+                # never readable by others, not even until a later chmod.
+                fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w") as fp:
                     fp.write(d)
-
-                force_mode = "0600"
-                if isinstance(force_mode, str):
-                    mode = int(force_mode, base=8)
-
-                os.chmod(destination, mode)
+                os.chmod(destination, 0o600)  # an existing file keeps its old mode on open()
 
                 result["failed"] = False
                 result["changed"] = True
@@ -377,7 +385,7 @@ def main():
     args = dict(
         state=dict(default="genkey", choices=["genkey", "create_user"]),
         force=dict(required=False, default=False, type="bool"),
-        secret=dict(required=True, type="str", no_log=False),
+        secret=dict(required=False, type="str", no_log=False),
         username=dict(required=False, type="str"),
         easyrsa_directory=dict(required=False, type="str"),
         destination_directory=dict(required=False, type="str"),
@@ -387,6 +395,10 @@ def main():
     module = AnsibleModule(
         argument_spec=args,
         supports_check_mode=False,
+        required_if=[
+            ("state", "genkey", ["secret"]),
+            ("state", "create_user", ["username", "destination_directory"]),
+        ],
     )
 
     o = OpenVPN(module)

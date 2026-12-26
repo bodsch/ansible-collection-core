@@ -12,7 +12,7 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
-from typing import Any, Dict, List, Optional, TypedDict, cast
+from typing import Any, Dict, List, Optional, Tuple, TypedDict, cast
 
 from ansible.module_utils.basic import AnsibleModule
 from ansible.module_utils.common.text.converters import to_bytes
@@ -66,9 +66,23 @@ options:
     aliases:
       - checksum
       - checksum_algo
+attributes:
+  check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
+    support: full
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: posix
+
 notes:
   - The module never changes remote state.
   - Missing files are reported with C(exists=false).
+  - Paths that cannot be inspected (e.g. permission denied) are reported with C(exists=false)
+    and an C(error) key with the reason.
 """
 
 EXAMPLES = r"""
@@ -116,10 +130,13 @@ stat:
       uid: 0
       gid: 0
       size: 2480
-      checksum: "3b5d5c3712955042212316173ccf37be"
+      checksum: "4f1c9e3c2d1a8b7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e"
       checksum_algorithm: sha256
     - path: /does/not/exist
       exists: false
+    - path: /root/.ssh/id_ed25519
+      exists: false
+      error: "PermissionError: Permission denied"
 changed:
   description:
     - Always C(false), because this module only reads file metadata.
@@ -142,6 +159,7 @@ class StatEntry(TypedDict, total=False):
     size: int
     checksum: str
     checksum_algorithm: str
+    error: str
 
 
 class ModuleResult(TypedDict):
@@ -251,9 +269,11 @@ class FindFiles:
         Returns:
             Result dictionary for the given path.
         """
-        st = self._stat_path(path)
+        st, error = self._stat_path(path)
         exists = st is not None
         output = format_output(path=path, exists=exists, st=st)
+        if error:
+            output["error"] = error
 
         if exists and st is not None and self.get_checksum and stat.S_ISREG(st.st_mode):
             checksum = self._calculate_checksum(path)
@@ -263,29 +283,31 @@ class FindFiles:
 
         return output
 
-    def _stat_path(self, path: str) -> Optional[os.stat_result]:
+    def _stat_path(self, path: str) -> Tuple[Optional[os.stat_result], Optional[str]]:
         """Read stat information for a path.
 
         Args:
             path: File system path to inspect.
 
         Returns:
-            The stat result on success, otherwise C(None).
+            Tuple (stat result or None, error message or None). A missing path has no
+            error; any other failure (e.g. permission denied) carries the reason, so a
+            path that cannot be inspected is not mistaken for a missing one.
         """
         b_path = to_bytes(path, errors="surrogate_or_strict")
 
         try:
             if self.follow:
-                return os.stat(b_path)
-            return os.lstat(b_path)
+                return os.stat(b_path), None
+            return os.lstat(b_path), None
         except FileNotFoundError:
             self.module.log(f"   missing: {path}")
-            return None
+            return None, None
         except OSError as exc:
             self.module.log(
                 f"   stat failed for '{path}': {exc.__class__.__name__}: {exc}"
             )
-            return None
+            return None, f"{exc.__class__.__name__}: {exc.strerror or exc}"
 
     def _calculate_checksum(self, path: str) -> Optional[str]:
         """Calculate the checksum of a regular file.

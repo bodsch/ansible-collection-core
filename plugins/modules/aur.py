@@ -108,6 +108,13 @@ attributes:
   check_mode:
     description: Can run in check_mode and return changed status prediction without modifying target.
     support: none
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: archlinux
 """
 
 EXAMPLES = r"""
@@ -454,30 +461,11 @@ class Aur:
                         False,
                     )
 
-                pkgver, pkgrel, epoch = self._read_upstream_metadata(build_dir)
-                upstream_version = self._make_version_key(pkgver=pkgver, epoch=epoch)
-                upstream_full_version = self._make_full_version(
-                    pkgver=pkgver, pkgrel=pkgrel, epoch=epoch
+                up_to_date = self._already_installed(
+                    *self._read_upstream_metadata(build_dir)
                 )
-
-                # Prefer comparing full versions (epoch:pkgver-pkgrel). This ensures pkgrel-only
-                # bumps trigger a rebuild, matching pacman's notion of a distinct package version.
-                if self._installed_version_full and upstream_full_version:
-                    if self._installed_version_full == upstream_full_version:
-                        return (
-                            0,
-                            f"Version {self._installed_version_full} is already installed.",
-                            "",
-                            False,
-                        )
-                elif self._installed_version and upstream_version:
-                    if self._installed_version == upstream_version:
-                        return (
-                            0,
-                            f"Version {self._installed_version} is already installed.",
-                            "",
-                            False,
-                        )
+                if up_to_date:
+                    return (0, up_to_date, "", False)
 
                 rc, out, err = self.run_makepkg(build_dir)
         except Exception as exc:
@@ -509,49 +497,27 @@ class Aur:
 
         with self._pushd(base_dir):
             if not os.path.exists(repo_dir):
-                rc, out, _err = self.git_clone(repository=self.repository or "")
+                rc, out, err = self.git_clone(repository=self.repository or "")
                 if rc != 0:
-                    return (rc, out, "Unable to run 'git clone'.", False)
+                    return (rc, out, f"Unable to run 'git clone': {(err or out).strip()}", False)
 
         with self._pushd(repo_dir):
             if os.path.exists(".git"):
-                rc, out, _err = self.git_pull()
+                rc, out, err = self.git_pull()
                 if rc != 0:
-                    return (rc, out, "Unable to run 'git pull'.", False)
+                    return (rc, out, f"Unable to run 'git pull': {(err or out).strip()}", False)
 
         with self._pushd(repo_dir):
             pkgbuild_file = "PKGBUILD"
             if not os.path.exists(pkgbuild_file):
                 return (1, "", "Unable to find PKGBUILD.", False)
 
-            pkgver, pkgrel, epoch = self._read_upstream_metadata(os.getcwd())
-            upstream_version = self._make_version_key(pkgver=pkgver, epoch=epoch)
-            upstream_full_version = self._make_full_version(
-                pkgver=pkgver, pkgrel=pkgrel, epoch=epoch
+            up_to_date = self._already_installed(
+                *self._read_upstream_metadata(os.getcwd()),
+                installed_version=installed_version,
             )
-
-            # Prefer comparing full versions (epoch:pkgver-pkgrel). This ensures pkgrel-only bumps
-            # trigger a rebuild even if pkgver stayed constant.
-            if self._installed_version_full and upstream_full_version:
-                if self._installed_version_full == upstream_full_version:
-                    return (
-                        0,
-                        f"Version {self._installed_version_full} is already installed.",
-                        "",
-                        False,
-                    )
-            elif installed_version and upstream_version:
-                if installed_version == upstream_version:
-                    return (
-                        0,
-                        f"Version {installed_version} is already installed.",
-                        "",
-                        False,
-                    )
-
-            self.module.log(
-                msg=f"upstream version: {upstream_full_version or upstream_version}"
-            )
+            if up_to_date:
+                return (0, up_to_date, "", False)
 
             rc, out, err = self.run_makepkg(repo_dir)
 
@@ -792,6 +758,40 @@ class Aur:
             v = v[1:-1].strip()
 
         return v
+
+    def _already_installed(
+        self,
+        pkgver: str,
+        pkgrel: str,
+        epoch: Optional[str],
+        installed_version: Optional[str] = None,
+    ) -> Optional[str]:
+        """
+        Compare the installed version with the upstream metadata.
+
+        Full versions (epoch:pkgver-pkgrel) are compared when upstream provides a pkgrel, so
+        pkgrel-only bumps trigger a rebuild. Without a parsable pkgrel only epoch:pkgver is
+        compared; the installed full version always carries a pkgrel and would never match.
+
+        Args:
+          pkgver, pkgrel, epoch: Upstream fields as returned by _read_upstream_metadata().
+          installed_version: Installed version key; defaults to the one read in run().
+
+        Returns:
+          The idempotency message if the upstream version is installed, otherwise None.
+        """
+        installed_key = installed_version or self._installed_version
+        upstream_key = self._make_version_key(pkgver=pkgver, epoch=epoch)
+        upstream_full = self._make_full_version(pkgver=pkgver, pkgrel=pkgrel, epoch=epoch)
+
+        self.module.log(msg=f"upstream version: {upstream_full or upstream_key}")
+
+        if self._installed_version_full and pkgrel.strip() and upstream_full:
+            if self._installed_version_full == upstream_full:
+                return f"Version {self._installed_version_full} is already installed."
+        elif installed_key and upstream_key and installed_key == upstream_key:
+            return f"Version {installed_key} is already installed."
+        return None
 
     def _make_version_key(self, pkgver: str, epoch: Optional[str]) -> str:
         """

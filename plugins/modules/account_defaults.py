@@ -60,6 +60,18 @@ options:
     type: bool
     default: true
 
+attributes:
+  check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
+    support: full
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: posix
+
 notes:
   - The module uses Python's C(pwd) and C(grp) standard library modules.
   - The module is intended for Unix-like targets.
@@ -105,14 +117,18 @@ group:
   sample: "www-data"
 
 uid:
-  description: Numeric user ID of the resolved user.
-  returned: when user exists
+  description:
+    - Numeric user ID of the resolved user.
+    - C(null) if the user does not exist (only with O(fail_on_missing_user=false)).
+  returned: always
   type: int
   sample: 33
 
 gid:
-  description: Numeric primary group ID of the resolved user.
-  returned: when user exists
+  description:
+    - Numeric primary group ID of the resolved user.
+    - C(null) if the user does not exist (only with O(fail_on_missing_user=false)).
+  returned: always
   type: int
   sample: 33
 

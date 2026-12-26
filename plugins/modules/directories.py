@@ -92,7 +92,9 @@ options:
   mode:
     description:
       - Default octal permission mode for all directories, e.g. C("0755").
-    type: str
+      - As with M(ansible.builtin.file), an unquoted YAML number such as C(0755) is read by YAML as an
+        octal number and works too; a quoted string is the safer form.
+    type: raw
     default: "0755"
   paths:
     description:
@@ -112,8 +114,19 @@ options:
         description: Override group for this directory.
         type: str
       mode:
-        description: Override octal permission mode for this directory.
-        type: str
+        description: Override octal permission mode for this directory (string or YAML octal number, see O(mode)).
+        type: raw
+attributes:
+  check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
+    support: full
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: posix
 """
 
 EXAMPLES = r"""
@@ -301,8 +314,14 @@ class Directories:
         """
         # self.module.log(f"Directories::_parse_mode(mode_str: {mode_str})")
 
+        # An int comes from an unquoted YAML octal number (0755 -> 493): it already is
+        # the mode. Its decimal string must not be read as octal again ("493" != 0o755).
+        if isinstance(mode_str, int) and not isinstance(mode_str, bool):
+            if not 0 <= mode_str <= 0o7777:
+                raise ValueError(f"Invalid mode '{mode_str}': out of range")
+            return mode_str
         try:
-            return int(mode_str, 8)
+            return int(str(mode_str), 8)
         except (ValueError, TypeError) as exc:
             raise ValueError(f"Invalid mode '{mode_str}': {exc}") from exc
 
@@ -418,9 +437,8 @@ class Directories:
 
         In **check-mode** no writes are performed.  When the directory does not
         exist yet ``created`` is set to ``True`` to signal the expected change.
-        For directories that already exist but whose ownership or permissions
-        *might* need updating, ``attrs_changed`` is set conservatively to
-        ``True`` (live stat data is not available after a simulated makedirs).
+        An existing directory is compared with its real ownership and
+        permissions, so the prediction matches what a real run would change.
 
         Args:
             abs_path (str): Normalised absolute filesystem path to ensure.
@@ -478,33 +496,26 @@ class Directories:
             raise OSError(f"Path exists but is not a directory: {abs_path}")
 
         # ── 2. Adjust ownership ──────────────────────────────────────────────────
-        if not check_mode and os.path.exists(abs_path):
+        if os.path.exists(abs_path):
+            # Compare with the real state, in check mode too; only the writes are skipped.
             current = os.stat(abs_path)
-
-            want_uid = uid if uid is not None else -1
-            want_gid = gid if gid is not None else -1
 
             needs_chown = (uid is not None and current.st_uid != uid) or (
                 gid is not None and current.st_gid != gid
             )
             if needs_chown:
-                os.chown(abs_path, want_uid, want_gid)
+                if not check_mode:
+                    os.chown(
+                        abs_path,
+                        uid if uid is not None else -1,
+                        gid if gid is not None else -1,
+                    )
                 attrs_changed = True
 
-            # ── 3. Adjust permissions ────────────────────────────────────────────
-            if mode_int is not None:
-                current_mode = stat_module.S_IMODE(current.st_mode)
-                if current_mode != mode_int:
+            if mode_int is not None and stat_module.S_IMODE(current.st_mode) != mode_int:
+                if not check_mode:
                     os.chmod(abs_path, mode_int)
-                    attrs_changed = True
-
-        elif check_mode and (
-            uid is not None or gid is not None or mode_int is not None
-        ):
-            # In check-mode live stat data is unavailable after a simulated
-            # makedirs, so we conservatively assume attributes need updating
-            # for directories that already exist.
-            attrs_changed = not created
+                attrs_changed = True
 
         return {
             "path": abs_path,
@@ -512,7 +523,7 @@ class Directories:
             "changed": created or attrs_changed,
             "owner": owner,
             "group": group,
-            "mode": mode_str,
+            "mode": f"{mode_int:04o}" if isinstance(mode_str, int) else mode_str,
         }
 
 
@@ -530,7 +541,7 @@ def main() -> None:
         base_path=dict(type="path", default="/"),
         owner=dict(type="str", default=None),
         group=dict(type="str", default=None),
-        mode=dict(type="str", default="0755"),
+        mode=dict(type="raw", default="0755"),
         paths=dict(
             type="list",
             elements="dict",
@@ -539,7 +550,7 @@ def main() -> None:
                 path=dict(type="path", required=True),
                 owner=dict(type="str", default=None),
                 group=dict(type="str", default=None),
-                mode=dict(type="str", default=None),
+                mode=dict(type="raw", default=None),
             ),
         ),
     )

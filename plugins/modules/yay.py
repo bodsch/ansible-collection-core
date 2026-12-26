@@ -7,6 +7,7 @@
 
 from __future__ import absolute_import, print_function
 
+import os
 import re
 from typing import (
     Any,
@@ -80,6 +81,8 @@ options:
 
 notes:
   - This module does not support check mode.
+  - Whether a package is installed is checked with C(pacman --deptest), so names that
+    are provided by another package (for example C(sh) by C(bash)) count as installed.
   - C(yay) refuses to run as the C(root) user. The module is intended to run as a
     non-root build user, for example via C(become_user).
   - The build user must be allowed to install and remove packages, which C(yay)
@@ -96,6 +99,13 @@ attributes:
   check_mode:
     description: Can run in check_mode and return changed status prediction without modifying target.
     support: none
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: archlinux
 """
 
 EXAMPLES = r"""
@@ -222,8 +232,6 @@ class AnsibleModuleLike(Protocol):
         """
 
 
-# "pacman --query" prints one "<name> <version>" pair per line.
-_PACMAN_Q_RE = re.compile(r"^(?P<name>\S+)\s+(?P<ver>\S+)\s*$")
 # "yay --query --upgrades" prints "<name> <oldver> -> <newver>" per upgradable package.
 _YAY_QU_RE = re.compile(r"^(?P<name>\S+)\s+\S+\s+->\s+\S+")
 
@@ -388,27 +396,22 @@ class Yay:
 
     def _query_installed(self, names: Sequence[str]) -> Set[str]:
         """
-        Return the subset of ``names`` that pacman reports as installed.
+        Return the subset of ``names`` that is installed.
 
-        A single "pacman --query <names...>" call prints the installed packages to
-        stdout and reports missing ones via a non-zero return code; the latter is
-        expected and not treated as an error.
+        "pacman --deptest <names...>" prints the names that are not satisfied and also
+        resolves provides (C(sh) is satisfied by C(bash)); C(pacman --query sh) would
+        print C(bash) instead. A non-zero return code only means that some are missing.
         """
         self.module.log(f"Yay::_query_installed(names: {names})")
 
         if not names:
             return set()
 
-        args: List[str] = [self.pacman_binary or "pacman", "--query"] + list(names)
+        args: List[str] = [self.pacman_binary or "pacman", "--deptest"] + list(names)
         _rc, out, _err = self._exec(args, check=False)
 
-        installed: Set[str] = set()
-        for line in out.splitlines():
-            m = _PACMAN_Q_RE.match(line.strip())
-            if m:
-                installed.add(m.group("name"))
-
-        return installed
+        missing = {line.strip() for line in out.splitlines() if line.strip()}
+        return {name for name in names if name not in missing}
 
     def _query_upgradable(self, names: Sequence[str]) -> Set[str]:
         """
@@ -477,6 +480,11 @@ def main() -> None:
         argument_spec=args,
         supports_check_mode=False,
     )
+
+    if os.geteuid() == 0:
+        module.fail_json(
+            msg="yay refuses to run as root: run the task as a non-root build user (become_user)."
+        )
 
     yay = Yay(module)
     result = yay.run()

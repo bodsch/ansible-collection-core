@@ -59,7 +59,7 @@ options:
       - Certificates, keys, requests, and related PKI artifacts are stored in
         this directory.
     required: false
-    type: str
+    type: path
 
   force:
     description:
@@ -72,37 +72,54 @@ options:
   req_cn_ca:
     description:
       - Common Name to use when creating the certificate authority.
+      - Required when the CA does not exist yet.
     required: false
     type: str
 
   req_cn_server:
     description:
       - Common Name to use when generating the server certificate request.
-    required: false
+      - Also the file name of the request and certificate (C(reqs/<name>.req), C(issued/<name>.crt)).
+    required: true
     type: str
 
   ca_keysize:
     description:
       - RSA key size in bits for the certificate authority key.
+      - Only used when a new CA is built.
     required: false
     type: int
+    default: 4096
 
   dh_keysize:
     description:
-      - RSA key size in bits for Diffie-Hellman parameter generation.
+      - Size in bits of the Diffie-Hellman parameters.
     required: false
     type: int
+    default: 2048
 
   working_dir:
     description:
       - Working directory used before executing EasyRSA operations.
       - If omitted, the current process working directory is used.
     required: false
-    type: str
+    type: path
+
+attributes:
+  check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
+    support: none
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: posix
 """
 
 EXAMPLES = r"""
-- name: Initialize a complete EasyRSA PKI
+- name: Initialize a complete EasyRSA PKI (idempotent, existing steps are skipped)
   bodsch.core.easyrsa:
     pki_dir: "{{ openvpn_easyrsa.directory }}/pki"
     req_cn_ca: "{{ openvpn_certificate.req_cn_ca }}"
@@ -110,17 +127,15 @@ EXAMPLES = r"""
     ca_keysize: 4096
     dh_keysize: "{{ openvpn_diffie_hellman_keysize }}"
     working_dir: "{{ openvpn_easyrsa.directory }}"
-    force: true
   register: easyrsa_result
 
-- name: Create PKI without removing an existing directory
+- name: Rebuild the PKI from scratch (destroys the CA and all issued certificates)
   bodsch.core.easyrsa:
     pki_dir: "/etc/openvpn/easy-rsa/pki"
     req_cn_ca: "Example-CA"
     req_cn_server: "vpn.example.org"
-    ca_keysize: 4096
-    dh_keysize: 2048
     working_dir: "/etc/openvpn/easy-rsa"
+    force: true
 
 - name: Show EasyRSA execution state
   ansible.builtin.debug:
@@ -274,34 +289,19 @@ class EasyRsa:
 
         return result
 
-    def list_files(self, startpath: str) -> None:
-        """
-        Log a recursive directory tree for debugging purposes.
-
-        Args:
-            startpath: Root directory that should be traversed and logged.
-        """
-        for root, dirs, files in os.walk(startpath):
-            level = root.replace(startpath, "").count(os.sep)
-            indent = " " * 4 * level
-            self.module.log(msg=f"{indent}{os.path.basename(root)}/")
-            subindent = " " * 4 * (level + 1)
-            for file_name in files:
-                self.module.log(msg=f"{subindent}{file_name}")
-
 
 def main() -> None:
     """
     Create the Ansible module instance and execute the EasyRSA workflow.
     """
     args = dict(
-        pki_dir=dict(required=False, type="str"),
+        pki_dir=dict(required=False, type="path"),
         force=dict(required=False, default=False, type="bool"),
         req_cn_ca=dict(required=False, type="str"),
-        req_cn_server=dict(required=False, type="str"),
-        ca_keysize=dict(required=False, type="int"),
-        dh_keysize=dict(required=False, type="int"),
-        working_dir=dict(required=False, type="str"),
+        req_cn_server=dict(required=True, type="str"),
+        ca_keysize=dict(required=False, type="int", default=4096),
+        dh_keysize=dict(required=False, type="int", default=2048),
+        working_dir=dict(required=False, type="path"),
     )
 
     module = AnsibleModule(

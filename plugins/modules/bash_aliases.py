@@ -28,6 +28,7 @@ from __future__ import annotations
 import os
 import pwd
 import re
+import stat
 import tempfile
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -48,6 +49,18 @@ description:
   - Optionally ensures C(.bashrc) sources these files via a managed marker block.
   - Designed to avoid Ansible task loops by handling all users in a single module run.
   - Continues processing all users and collects results; optionally fails at end if any user failed.
+
+attributes:
+  check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
+    support: full
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: posix
 
 options:
   users:
@@ -153,7 +166,9 @@ options:
     required: false
     default: true
 notes:
-  - The module writes files as mode C(0644) and sets ownership to the target user.
+  - The module creates files with mode C(0644); existing files keep their mode. Ownership is set to the target user.
+  - Existing files with the configured names (by default C(.bash_aliases) and C(.bash_functions)) are overwritten,
+    and removed with O(state=absent).
   - If C(manage_bashrc=true) and the user's C(.bashrc) does not exist, the module creates it with the managed block only.
 """
 
@@ -195,15 +210,11 @@ changed:
   description: Whether any file was created/updated/removed.
   returned: always
   type: bool
-summary:
-  description: Summary of processed users.
-  returned: always
-  type: dict
-  sample:
-    total: 2
-    ok: 1
-    failed: 1
-    failed_users: ["unknownuser"]
+msg:
+  description: Error summary.
+  returned: when a user failed and O(fail_on_error=true)
+  type: str
+  sample: One or more users failed. See results for details.
 results:
   description: Per-user summary including failures and file actions.
   returned: always
@@ -213,18 +224,10 @@ results:
     - user: alice
       status: ok
       changed: true
-      files:
-        - path: /home/alice/.bash_aliases
-          action: updated
-          backup: /home/alice/.bash_aliases.12345.2026-03-12@12:00~
-        - path: /home/alice/.bashrc
-          action: updated
-          backup: /home/alice/.bashrc.12345.2026-03-12@12:00~
     - user: unknownuser
       status: failed
       changed: false
       error: "User does not exist: 'unknownuser'"
-      files: []
 """
 
 _ALIAS_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -369,7 +372,7 @@ class BashAliasManager:
             return {
                 "failed": True,
                 "changed": overall_changed,
-                "msg": "One or more users failed. See results/summary for details.",
+                "msg": "One or more users failed. See results for details.",
                 "results": results,
                 # "summary": summary,
             }
@@ -436,7 +439,7 @@ class BashAliasManager:
                         mode=0o644,
                         uid=user.uid,
                         gid=user.gid,
-                        check_executemode=self._check_mode,
+                        check_mode=self._check_mode,
                     )
                     changed = True
                     files.append(
@@ -741,6 +744,11 @@ class BashAliasManager:
         """
         return "'" + value.replace("'", "'\"'\"'") + "'"
 
+    @staticmethod
+    def _comment_lines(comment: str) -> List[str]:
+        """Render a (possibly multi-line) comment; every line gets a '#', so none becomes code."""
+        return [f"# {line}".rstrip() for line in comment.splitlines()]
+
     def _render_aliases(self, aliases: Sequence[AliasSpec]) -> str:
         """
         Render deterministic .bash_aliases content.
@@ -756,8 +764,7 @@ class BashAliasManager:
             "",
         ]
         for a in aliases:
-            if a.comment:
-                lines.append(f"# {a.comment}")
+            lines.extend(self._comment_lines(a.comment))
             lines.append(f"alias {a.name}={self._bash_single_quote(a.command)}")
         lines.append("")
         return "\n".join(lines)
@@ -777,8 +784,7 @@ class BashAliasManager:
             "",
         ]
         for fn in functions:
-            if fn.comment:
-                lines.append(f"# {fn.comment}")
+            lines.extend(self._comment_lines(fn.comment))
             lines.append(f"{fn.name}() {{")
             body = fn.content.strip("\n")
             for bline in body.splitlines():
@@ -813,13 +819,19 @@ class BashAliasManager:
         Args:
             path: Target path.
             content: Desired content.
-            mode: File mode.
+            mode: File mode for a new file; an existing file keeps its mode.
             uid: Owner UID.
             gid: Owner GID.
             check_mode: Whether to skip actual writes.
         """
         if check_mode:
             return
+
+        # An existing file (e.g. a .bashrc with 0600) keeps its permissions.
+        try:
+            mode = stat.S_IMODE(os.stat(path).st_mode)
+        except FileNotFoundError:
+            pass
 
         directory = os.path.dirname(path) or "."
         os.makedirs(directory, exist_ok=True)

@@ -34,6 +34,18 @@ short_description: This modules creates an requirement file to install python mo
 description:
     - This modules creates an requirement file to install python modules via pip.
 
+attributes:
+  check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
+    support: none
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: posix
+
 options:
   state:
     description:
@@ -47,6 +59,7 @@ options:
     description:
       - Name of the running module.
       - Needed to create the requirements file and the checksum
+      - A plain file name; C(/) is not allowed.
     type: str
     required: true
   requirements:
@@ -150,6 +163,10 @@ class PipRequirements:
         self.state = module.params.get("state")
         self.name = module.params.get("name")
         self.requirements = module.params.get("requirements")
+
+        # The name becomes part of two file paths below the cache directory.
+        if not self.name or self.name in (".", "..") or "/" in self.name or "\x00" in self.name:
+            module.fail_json(msg=f"invalid name '{self.name}': use a plain file name without '/'.")
 
         self.cache_directory = "/var/cache/ansible/pip_requirements"
         self.requirements_file_name = os.path.join(

@@ -117,6 +117,21 @@ options:
     description: "Run apt-get update if repo/key changed."
     type: bool
     default: false
+
+attributes:
+  check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
+    support: full
+    details:
+      - Keys and keyring packages are downloaded to temporary files to predict changes; nothing is written,
+        installed or updated.
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: debian
 """
 
 EXAMPLES = r"""
@@ -157,8 +172,10 @@ repo_path:
   returned: always
   type: str
 key_path:
-  description: Path to the keyring file used as Signed-By (if managed/derived).
-  returned: when key method used or signed_by provided
+  description:
+    - Path to the keyring file used as Signed-By (O(signed_by), or derived from O(key)).
+    - C(null) if neither is set.
+  returned: always
   type: str
 changed:
   description: Whether any change was made.
@@ -252,17 +269,8 @@ class AptSources:
         self.enabled = module.params.get("enabled")
         self.update_cache = module.params.get("update_cache")
         self.signed_by = module.params.get("signed_by")
-        self.keys = module.params.get("key")
-
-        self.option_method = self.keys.get("method")
-        self.option_url = self.keys.get("url")
-        self.option_dest = self.keys.get("dest")
-        self.option_checksum = self.keys.get("checksum")
-        self.option_dearmor = self.keys.get("dearmor")
-        self.option_validate = self.keys.get("validate")
-        self.option_mode = self.keys.get("mode")
-        self.option_deb_cache_path = self.keys.get("deb_cache_path")
-        self.option_deb_keyring_path = self.keys.get("deb_keyring_path")
+        # `key` is optional: without it no key material is managed.
+        self.keys: Dict[str, Any] = dict(module.params.get("key") or {"method": "none"})
 
     def run(self) -> Dict[str, Any]:
         """
@@ -272,6 +280,8 @@ class AptSources:
         deb822 repository file. For ``state=absent`` it removes the repository file and any managed
         key material.
 
+        Invalid input (filename, suites/components combination) fails before anything is changed.
+
         Returns:
             A result dictionary intended for ``module.exit_json()``, containing:
 
@@ -279,63 +289,29 @@ class AptSources:
             - ``repo_path``: Path to the managed ``.sources`` file.
             - ``key_path``: Path to the keyring file used for ``Signed-By`` (if any).
             - ``messages``: Informational messages describing performed actions.
-
-        Note:
-            When ``state=absent`` this method exits the module early via ``module.exit_json()``.
         """
         self.module.log("AptSources::run()")
 
-        # self.module.log(f"  - update_cache: {self.update_cache}")
-
         mng = Deb822RepoManager(self.module)
+        check_mode = bool(self.module.check_mode)
 
-        repo_path = self._ensure_sources_path(
-            mng, self.name, self.destination, self.filename
-        )
-
-        changed = False
-        messages: List[str] = []
+        try:
+            repo_path = self._ensure_sources_path(
+                mng, self.name, self.destination, self.filename
+            )
+            if self.state == "present":
+                # validate before a key is downloaded or a package installed
+                self._spec(signed_by=None).validate()
+        except ValueError as exc:
+            self.module.fail_json(msg=f"apt_sources: {exc}")
 
         if self.state == "absent":
-            key_cfg: Dict[str, Any] = self.keys or {"method": "none"}
+            return self._absent(mng, repo_path, check_mode)
+        return self._present(mng, repo_path, check_mode)
 
-            if mng.remove_file(path=repo_path, check_mode=bool(self.module.check_mode)):
-                changed = True
-                messages.append(f"removed repo file: {repo_path}")
-
-            # remove managed key material as well
-            key_res = mng.remove_key(
-                key_cfg=key_cfg,
-                signed_by=self.signed_by,
-                check_mode=bool(self.module.check_mode),
-            )
-            if key_res.messages:
-                messages.extend(list(key_res.messages))
-            if key_res.changed:
-                changed = True
-
-            self.module.exit_json(
-                changed=changed,
-                repo_path=repo_path,
-                key_path=(self.signed_by or key_res.key_path),
-                messages=messages,
-            )
-
-        # present
-        key_cfg: Dict[str, Any] = self.keys or {"method": "none"}
-        key_res = mng.ensure_key(key_cfg=key_cfg, check_mode=self.module.check_mode)
-
-        # self.module.log(f"  - key_res     : {key_res}")
-
-        if key_res.messages:
-            messages.extend(list(key_res.messages))
-
-        if key_res.changed:
-            changed = True
-
-        signed_by: Optional[str] = self.signed_by or key_res.key_path
-
-        spec = Deb822RepoSpec(
+    def _spec(self, signed_by: Optional[str]) -> Deb822RepoSpec:
+        """Build the repository spec from the module parameters."""
+        return Deb822RepoSpec(
             types=self.types,
             uris=self.uris,
             suites=self.suites,
@@ -345,28 +321,59 @@ class AptSources:
             signed_by=signed_by,
         )
 
-        repo_mode = 0o644
-        repo_res = mng.ensure_repo_file(
+    def _absent(
+        self, mng: Deb822RepoManager, repo_path: str, check_mode: bool
+    ) -> Dict[str, Any]:
+        """Remove the repository file and the managed key material."""
+        changed = False
+        messages: List[str] = []
+
+        if mng.remove_file(path=repo_path, check_mode=check_mode):
+            changed = True
+            messages.append(f"removed repo file: {repo_path}")
+
+        key_res = mng.remove_key(
+            key_cfg=self.keys, signed_by=self.signed_by, check_mode=check_mode
+        )
+        messages.extend(key_res.messages)
+        changed = changed or key_res.changed
+
+        return dict(
+            changed=changed,
             repo_path=repo_path,
-            spec=spec,
-            mode=repo_mode,
-            check_mode=self.module.check_mode,
+            key_path=(self.signed_by or key_res.key_path),
+            messages=messages,
         )
 
-        # self.module.log(f"  - repo_res    : {repo_res}")
+    def _present(
+        self, mng: Deb822RepoManager, repo_path: str, check_mode: bool
+    ) -> Dict[str, Any]:
+        """Ensure the key material and the repository file; update the cache if asked."""
+        messages: List[str] = []
 
+        key_res = mng.ensure_key(key_cfg=self.keys, check_mode=check_mode)
+        messages.extend(key_res.messages)
+
+        signed_by: Optional[str] = self.signed_by or key_res.key_path
+
+        repo_res = mng.ensure_repo_file(
+            repo_path=repo_path,
+            spec=self._spec(signed_by),
+            mode=0o644,
+            check_mode=check_mode,
+        )
         if repo_res.changed:
-            changed = True
             messages.append(f"updated repo file: {repo_path}")
 
-        # --------------------------------------------------------------------------
-        # Optionally update cache only if something changed
-        if self.update_cache and (key_res.changed or repo_res.changed):
-            _rc, out = mng.apt_update(check_mode=self.module.check_mode)
-            messages.append("apt-get update executed")
-            if out:
-                # keep it short to avoid noisy output
-                messages.append("apt-get update: ok")
+        changed = key_res.changed or repo_res.changed
+
+        # Update the cache only if something changed
+        if self.update_cache and changed:
+            _changed, out = mng.apt_update(check_mode=check_mode)
+            if check_mode:
+                messages.append(out)
+            else:
+                messages.append("apt-get update executed")
 
         return dict(
             changed=changed,
@@ -448,7 +455,7 @@ def main() -> None:
     )
     module = AnsibleModule(
         argument_spec=args,
-        supports_check_mode=False,
+        supports_check_mode=True,
     )
 
     handler = AptSources(module)

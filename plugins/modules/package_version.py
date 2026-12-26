@@ -10,7 +10,7 @@ from __future__ import print_function
 import re
 
 from ansible.module_utils import distro
-from ansible.module_utils.basic import AnsibleModule
+from ansible.module_utils.basic import AnsibleModule, missing_required_lib
 
 __metaclass__ = type
 
@@ -212,24 +212,20 @@ class PackageVersion(object):
 
     def _search_apt(self):
         """
-        support apt
-        """
-        import apt
+        Look up the version with python3-apt.
 
-        pkg = None
+        C(state=installed) reads the installed version, C(available) the newest candidate.
+        Epoch (C(2:)) and Debian revision (C(-1), C(+93), C(~bpo)) are stripped.
+
+        Returns:
+            Tuple (error, version or None, message).
+        """
+        try:
+            import apt
+        except ImportError:
+            self.module.fail_json(msg=missing_required_lib("python3-apt"))
 
         cache = apt.cache.Cache()
-
-        # try:
-        #     cache.update()
-        # except SystemError as error:
-        #     self.module.log(msg=f"error         : {error}")
-        #     raise FetchFailedException(error)
-        # if not res and raise_on_error:
-        #     self.module.log(msg="FetchFailedException()")
-        #     raise FetchFailedException()
-        # else:
-        #     cache.open()
 
         try:
             cache.update()
@@ -242,39 +238,22 @@ class PackageVersion(object):
 
         try:
             pkg = cache[self.package_name]
-            version_string = None
-
-            # debian:10 / buster:
-            #  [php-fpm=2:7.3+69]
-            # ubuntu:20.04 / focal
-            #  [php-fpm=2:7.4+75]
-            # debian:9 : 1:10.4.20+maria~stretch'
-            # debian 10: 1:10.4.20+maria~buster
-            #
         except KeyError as error:
             self.module.log(msg=f"error         : {error}")
             return False, None, f"package {self.package_name} is not installed"
 
-        if pkg:
-            # self.module.log(msg=f"  - pkg       : {pkg} ({type(pkg)})")
-            # self.module.log(msg=f"  - installed : {pkg.is_installed}")
-            # self.module.log(msg=f"  - shortname : {pkg.shortname}")
-            # self.module.log(msg=f"  - versions  : {pkg.versions}")
-            # self.module.log(msg=f"  - versions  : {pkg.versions[0]}")
+        if self.state == "installed":
+            if not pkg.installed:
+                return False, None, f"package {self.package_name} is not installed"
+            raw_version = pkg.installed.version
+        else:
+            if not pkg.versions:
+                return False, None, f"package {self.package_name} has no installable version"
+            raw_version = pkg.versions[0].version
 
-            pkg_version = pkg.versions[0]
-            version = pkg_version.version
-
-            if version[1] == ":":
-                pattern = re.compile(r"(?<=\:)(?P<version>.*?)(?=[-+])")
-            else:
-                pattern = re.compile(r"(?P<version>.*?)(?=[-+])")
-
-            result = re.search(pattern, version)
-            version_string = result.group("version")
-
-            # self.module.log(msg=f"  - version_string  : {version_string}")
-        return False, version_string, ""
+        # [epoch:]upstream_version[-debian_revision], e.g. 2:8.2+93, 1:10.11.6-0+deb12u1, 2.7.10
+        match = re.match(r"^(?:\d+:)?(?P<version>.+?)(?=[-+~]|$)", raw_version)
+        return False, match.group("version"), ""
 
     def _search_yum(self):
         """
@@ -348,47 +327,42 @@ class PackageVersion(object):
 
     def _search_pacman(self):
         """
-        pacman support
-        pacman --noconfirm --sync --search php7 | grep -E "^(extra|world)\\/php7 (.*)\\[installed\\]" | cut -d' ' -f2
+        Look up the version with pacman (C(--query --search) or C(--sync --search)).
+
+        Only the package with exactly this name counts; the epoch (C(1:)) and the pkgrel
+        are stripped.
+
+        Returns:
+            Tuple (error, version or None, message).
         """
         pacman_bin = self.module.get_bin_path("pacman", True)
 
-        version = None
-        args = []
-        args.append(pacman_bin)
-
+        args = [pacman_bin]
         if self.state == "installed":
             args.append("--query")
         else:
             args.append("--noconfirm")
             args.append("--sync")
-
         args.append("--search")
         args.append(self.package_name)
 
         rc, out, err = self._pacman(args)
 
-        if rc == 0:
-            pattern = re.compile(
-                # r'^(?P<repository>core|extra|community|world|local)\/{}[0-9\s]*(?P<version>\d\.\d).*-.*'.format(self.package_name),
-                r"^(?P<repository>core|extra|community|world|local)\/{} (?P<version>\d+(\.\d+){{0,2}}(\.\*)?)-.*".format(
-                    self.package_name
-                ),
-                re.MULTILINE,
-            )
+        if rc != 0:
+            return False, None, f"package {self.package_name} not found"
 
-            result = re.search(pattern, out)
+        # e.g. "extra/gtk3 1:3.24.52-2 [installed]"
+        pattern = re.compile(
+            r"^(?P<repository>\S+)/{} (?:\d+:)?(?P<version>\d+(\.\d+){{0,2}}(\.\*)?)-".format(
+                re.escape(self.package_name)
+            ),
+            re.MULTILINE,
+        )
+        result = re.search(pattern, out)
+        if not result:
+            return False, None, f"package {self.package_name} not found (only similar names)"
 
-            msg = ""
-            error = False
-            version = result.group("version")
-
-        else:
-            msg = f"package {self.package_name} not found"
-            error = False
-            version = None
-
-        return error, version, msg
+        return False, result.group("version"), ""
 
     def _pacman(self, cmd):
         """

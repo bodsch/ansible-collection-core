@@ -36,8 +36,19 @@ description:
 
 options: {}
 
+attributes:
+  check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
+    support: full
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: posix
 notes:
-  - Check mode is not supported.
+  - The module only reads the version and also runs in check mode.
   - The module fails if the C(openvpn) binary cannot be found on the target host.
 
 requirements:
@@ -84,6 +95,11 @@ failed:
     - Indicates whether parsing the version failed.
   returned: always
   type: bool
+msg:
+  description:
+    - Reason why no version was found.
+  returned: when failed
+  type: str
 """
 
 # ---------------------------------------------------------------------------------------
@@ -150,9 +166,13 @@ class OpenVPN(object):
         _stdout = f"{out.rstrip()}"
         _stdout_lines = _stdout.split("\n")
 
-        return dict(
+        result = dict(
             stdout=_stdout, stdout_lines=_stdout_lines, failed=_failed, version=_version
         )
+        if _failed:
+            # Without msg Ansible only reports "Module failed: Unknown error."
+            result["msg"] = f"Could not find a version (X.Y.Z) in the output of '{self._openvpn} --version'."
+        return result
 
     def _exec(self, commands):
         """
@@ -189,7 +209,7 @@ def main():
 
     module = AnsibleModule(
         argument_spec=args,
-        supports_check_mode=False,
+        supports_check_mode=True,
     )
 
     o = OpenVPN(module)

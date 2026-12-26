@@ -56,6 +56,13 @@ attributes:
   check_mode:
     description: Can run in check_mode and return changed status prediction without modifying target.
     support: none
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: posix
 
 notes:
   - This module does not support check mode.
@@ -77,7 +84,8 @@ options:
       - All other keys are ignored, so the client definitions of the
         C(bodsch.core.openvpn) role (C(roadrunner), C(static_ip), C(tls_auth), ...)
         can be passed unchanged.
-      - An entry without C(name) or with another C(state) is reported as failed
+      - C(name) must not contain C(/) and must not be C(.) or C(..).
+      - An entry without a valid C(name) or with another C(state) is reported as failed
         in RV(state); the other entries are still processed.
     type: list
     elements: dict
@@ -165,6 +173,12 @@ failed:
   returned: always
   sample: false
 
+msg:
+  description:
+    - Summary naming the failed clients.
+  type: str
+  returned: when a client operation failed
+  sample: "Client certificate operation failed for: old_client. See state for details."
 state:
   description:
     - List of per-client result objects.
@@ -275,6 +289,20 @@ class OpenVPNClientCertificate:
                     )
                     continue
 
+                # The name becomes part of PKI and cache paths (the cache directory is
+                # removed with rmtree): no path separators or relative components.
+                if username in {".", ".."} or "/" in username or "\x00" in username:
+                    result_state.append(
+                        {
+                            username: {
+                                "failed": True,
+                                "changed": False,
+                                "message": f"invalid client name '{username}': no '/', '.' or '..'.",
+                            }
+                        }
+                    )
+                    continue
+
                 if state not in {"present", "absent"}:
                     result_state.append(
                         {
@@ -298,11 +326,16 @@ class OpenVPNClientCertificate:
             self.module, result_state
         )
 
-        return {
+        result: Dict[str, Any] = {
             "changed": _changed,
             "failed": _failed,
             "state": result_state,
         }
+        if _failed:
+            # Without msg Ansible only reports "Module failed: Unknown error."
+            failed_names = [name for entry in result_state for name, res in entry.items() if res.get("failed")]
+            result["msg"] = f"Client certificate operation failed for: {', '.join(failed_names)}. See state for details."
+        return result
 
     def create_vpn_user(self, username: str) -> Dict[str, Any]:
         """

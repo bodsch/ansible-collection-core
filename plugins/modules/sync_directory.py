@@ -19,9 +19,8 @@ from __future__ import absolute_import, division, print_function
 import collections
 import logging
 import os
-import re
 import traceback
-from typing import Any, Deque, Dict, List, Optional, Pattern, Tuple
+from typing import Any, Deque, Dict, List, Optional, Tuple
 
 from ansible.module_utils.basic import AnsibleModule, missing_required_lib
 
@@ -54,10 +53,25 @@ description:
 requirements:
   - dirsync
 
+attributes:
+  check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
+    support: partial
+    details: Only the input is validated; the result is always C(changed=false).
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: posix
+
 notes:
-  - The module supports check mode.
   - In check mode, the module validates input and skips the actual sync operation.
-  - The source and destination directories must already exist.
+  - The source directory must exist; the destination directory too, unless O(arguments.create=true).
+  - Permissions of existing destination files and directories are not touched; copied files take
+    the mode of their source.
+  - The module fails when dirsync reports errors in copying, updating or purging files.
 
 options:
   source_directory:
@@ -80,7 +94,7 @@ options:
     suboptions:
       create:
         description:
-          - Allow dirsync to create missing directories in the destination.
+          - Create the destination directory (and missing subdirectories) if it does not exist.
         type: bool
         required: false
         default: false
@@ -101,6 +115,8 @@ options:
     description:
       - List of regex fragments used to include matching paths.
       - The fragments are combined into a single regex passed to dirsync.
+      - Paths are relative to the source directory. A path matching an include pattern
+        is copied even if it also matches O(exclude_pattern).
     type: list
     elements: str
     required: false
@@ -109,6 +125,7 @@ options:
     description:
       - List of regex fragments used to exclude matching paths.
       - The fragments are combined into a single regex passed to dirsync.
+      - Paths are relative to the source directory, for example C(\.log$) or C(^cache/).
     type: list
     elements: str
     required: false
@@ -241,13 +258,6 @@ class Sync(object):
     and result parsing.
     """
 
-    _DIRECTORIES_CREATED_PATTERN: Pattern[str] = re.compile(
-        r"(?P<directories>\d+).*directories were created\.$"
-    )
-    _FILES_COPIED_PATTERN: Pattern[str] = re.compile(
-        r"(?P<directories>\d+).*directories parsed,\s*(?P<files_copied>\d+) files copied"
-    )
-
     def __init__(self, module: AnsibleModule) -> None:
         """
         Initialize the sync wrapper from the Ansible module parameters.
@@ -288,7 +298,8 @@ class Sync(object):
         include_pattern = self._build_filter_pattern(self.include_pattern)
         exclude_pattern = self._build_filter_pattern(self.exclude_pattern)
 
-        tail = TailLogger(10)
+        # The dirsync report has at most 13 lines; keep some error lines before it.
+        tail = TailLogger(30)
         logger = logging.getLogger("dirsync")
         handler = tail.log_handler
         formatter = logging.Formatter("%(message)s")
@@ -310,7 +321,8 @@ class Sync(object):
 
             self.module.log(msg=f"args: {args}")
 
-            dirsync.sync(
+            # dirsync.sync() returns the paths it added, updated or purged.
+            touched = dirsync.sync(
                 self.source_directory,
                 self.destination_directory,
                 "sync",
@@ -320,7 +332,7 @@ class Sync(object):
             log_contents = tail.contents()
             self.module.log(msg=f"log_contents: {log_contents}")
 
-            changed, msg = self._evaluate_sync_log(log_contents)
+            changed, failed, msg = self._evaluate_sync_result(touched, log_contents)
 
         except Exception as exc:
             failed = True
@@ -352,7 +364,8 @@ class Sync(object):
                 "msg": "The source directory does not exist.",
             }
 
-        if not os.path.isdir(self.destination_directory):
+        create = bool((self.arguments or {}).get("create"))
+        if not create and not os.path.isdir(self.destination_directory):
             return {
                 "failed": True,
                 "changed": False,
@@ -413,44 +426,41 @@ class Sync(object):
             "verbose": verbose,
             "purge": purge,
             "logger": logger,
-            "force": True,
+            # No "force": dirsync then chmods target directories to 1911 (= 0o3567, the
+            # comment there says 0o777), the parent of the destination too, and updated
+            # files to 1638 (= 0o3146).
         }
 
+        # dirsync expects lists of regexes; a plain string would be split into characters.
         if include_pattern:
-            args["include"] = include_pattern
+            args["include"] = [include_pattern]
 
         if exclude_pattern:
-            args["exclude"] = exclude_pattern
+            args["exclude"] = [exclude_pattern]
 
         return args
 
-    def _evaluate_sync_log(self, log_contents: str) -> Tuple[bool, str]:
+    def _evaluate_sync_result(self, touched, log_contents: str) -> Tuple[bool, bool, str]:
         """
-        Derive the final change state and status message from dirsync log output.
+        Derive changed, failed and the status message from a dirsync run.
 
         Args:
-            log_contents: Captured dirsync log output.
+            touched: Paths dirsync added, updated or purged (return value of C(dirsync.sync)).
+            log_contents: Captured tail of the dirsync log; its report ends with
+                "there were errors in ..." lines when copying, updating or purging failed.
 
         Returns:
-            Tuple[bool, str]: Tuple containing the changed flag and the final
-            human-readable status message.
+            Tuple[bool, bool, str]: changed flag, failed flag and status message.
         """
-        if not log_contents:
-            return False, "The directories are already synchronized."
+        changed = bool(touched)
 
-        created_match = re.search(self._DIRECTORIES_CREATED_PATTERN, log_contents)
-        if created_match:
-            directories = int(created_match.group("directories"))
-            if directories > 0:
-                return True, "The directories were successfully synchronized."
+        errors = [line for line in log_contents.splitlines() if line.startswith("there were errors")]
+        if errors:
+            return changed, True, "Directory synchronization failed: " + " ".join(errors) + "\n" + log_contents
 
-        copied_match = re.search(self._FILES_COPIED_PATTERN, log_contents)
-        if copied_match:
-            files_copied = int(copied_match.group("files_copied"))
-            if files_copied > 0:
-                return True, "The directories were successfully synchronized."
-
-        return False, "The directories are already synchronized."
+        if changed:
+            return True, False, "The directories were successfully synchronized."
+        return False, False, "The directories are already synchronized."
 
 
 def main() -> None:

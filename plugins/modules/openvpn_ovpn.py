@@ -63,6 +63,7 @@ options:
     description:
       - Client name/user to build the configuration for.
       - Used to locate Easy-RSA key/certificate and to name the output files.
+      - Must not contain C(/) and must not be C(.) or C(..).
     type: str
     required: true
 
@@ -70,7 +71,7 @@ options:
     description:
       - Directory where the generated C(<username>.ovpn) and checksum file are written.
       - The directory must exist.
-    type: str
+    type: path
     required: true
 
   chdir:
@@ -82,8 +83,8 @@ options:
 
   creates:
     description:
-      - If this path exists, the module returns early with no changes.
-      - When C(state=present) and C(creates) exists, the message will indicate the configuration is already created.
+      - With C(state=present), the module returns early with no changes if this path exists.
+      - With C(state=absent), this marker file is removed together with the generated files.
     type: path
     required: false
 
@@ -93,6 +94,17 @@ notes:
   - The module expects an Easy-RSA PKI layout under the (optional) C(chdir) working directory.
   - File permissions for the generated C(.ovpn) are set to C(0600).
 
+attributes:
+  check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
+    support: none
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: posix
 requirements:
   - Python Jinja2 must be available on the target node for C(state=present).
 """
@@ -190,8 +202,10 @@ class OpenVPNOvpn(object):
         self._chdir = module.params.get("chdir", None)
         self._creates = module.params.get("creates", None)
 
-        self._openvpn = module.get_bin_path("openvpn", True)
-        self._easyrsa = module.get_bin_path("easyrsa", True)
+        # The module only reads PKI files: neither openvpn nor easyrsa is executed.
+        name = self._username or ""
+        if name in (".", "..") or "/" in name or "\x00" in name:
+            module.fail_json(msg=f"invalid username '{name}': no '/', '.' or '..'.")
 
         self.key_file = os.path.join("pki", "private", f"{self._username}.key")
         self.crt_file = os.path.join("pki", "issued", f"{self._username}.crt")
@@ -223,18 +237,14 @@ class OpenVPNOvpn(object):
 
         if self.force:
             self.module.log(msg="force mode ...")
-            if os.path.exists(self.dst_file):
-                self.module.log(msg=f"remove {self.dst_file}")
-                os.remove(self.dst_file)
-                os.remove(self.dst_checksum_file)
+            for path in (self.dst_file, self.dst_checksum_file):
+                if os.path.exists(path):
+                    self.module.log(msg=f"remove {path}")
+                    os.remove(path)
 
-        if self._creates:
-            if os.path.exists(self._creates):
-                message = "nothing to do."
-                if self.state == "present":
-                    message = "user req already created"
-
-                return dict(changed=False, message=message)
+        # The marker only short-cuts creation; state=absent removes it with the files.
+        if self.state == "present" and self._creates and os.path.exists(self._creates):
+            return dict(changed=False, message="user req already created")
 
         if self.state == "present":
             return self.__create_ovpn_config()
@@ -281,16 +291,14 @@ class OpenVPNOvpn(object):
 
             d = tm.render(key=k_data, cert=cert)
 
-            with open(self.dst_file, "w") as fp:
+            # The file holds the client's private key: create it with 0600, so it is
+            # never readable by others, not even until a later chmod.
+            fd = os.open(self.dst_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as fp:
                 fp.write(d)
+            os.chmod(self.dst_file, 0o600)
 
             self.__create_checksum_file(self.dst_file, self.dst_checksum_file)
-
-            force_mode = "0600"
-            if isinstance(force_mode, str):
-                mode = int(force_mode, base=8)
-
-            os.chmod(self.dst_file, mode)
 
             return dict(
                 failed=False,
@@ -315,14 +323,20 @@ class OpenVPNOvpn(object):
         Returns:
             dict: Result dictionary describing the removal outcome.
         """
-        if os.path.exists(self.dst_file):
-            os.remove(self.dst_file)
+        existing = [
+            path
+            for path in (self.dst_file, self.dst_checksum_file, self._creates)
+            if path and os.path.exists(path)
+        ]
+        if not existing:
+            return dict(
+                failed=False,
+                changed=False,
+                message=f"ovpn file {self.dst_file} does not exist.",
+            )
 
-        if os.path.exists(self.dst_checksum_file):
-            os.remove(self.dst_checksum_file)
-
-        if self._creates and os.path.exists(self._creates):
-            os.remove(self._creates)
+        for path in existing:
+            os.remove(path)
 
         return dict(
             failed=False,
@@ -414,7 +428,7 @@ def main():
             state=dict(default="present", choices=["present", "absent"]),
             force=dict(required=False, default=False, type="bool"),
             username=dict(required=True, type="str"),
-            destination_directory=dict(required=True, type="str"),
+            destination_directory=dict(required=True, type="path"),
             chdir=dict(required=False, type="path"),
             creates=dict(required=False, type="path"),
         ),

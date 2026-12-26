@@ -62,9 +62,22 @@ options:
     type: bool
     required: false
 
+attributes:
+  check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
+    support: full
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: posix
 notes:
   - The module supports check mode.
-  - Only files matching the expected Ansible backup filename pattern are considered.
+  - Only files matching the Ansible backup filename pattern C(<file>.<pid>.<YYYY-MM-DD@HH:MM:SS>~)
+    (written by C(backup=true)) are considered; the pid is optional.
+  - Backups are grouped by the full original file name and ordered by the timestamp in the name.
 """
 
 EXAMPLES = r"""
@@ -109,8 +122,8 @@ removed:
   type: raw
   sample:
     /etc/example.conf:
-      - /etc/example.conf.2024-01-01@12:00:00~
-      - /etc/example.conf.2024-01-02@12:00:00~
+      - /etc/example.conf.4711.2024-01-01@12:00:00~
+      - /etc/example.conf.4712.2024-01-02@12:00:00~
 """
 
 # ---------------------------------------------------------------------------------------
@@ -129,16 +142,17 @@ class RemoveAnsibleBackups(object):
     BACKUP_FILE_PATTERN: Pattern[str] = re.compile(
         r"""
         ^
-        (?P<file_name>.+?)              # Original file name without the backup suffix
+        (?P<file_name>.+?)              # Original file name (e.g. nginx.conf)
+        (?:\.(?P<pid>\d+))?              # PID written by AnsibleModule.backup_local()
         \.
-        .*                              # Optional extension or additional name segment
-        \.
+        (?P<timestamp>
         (?P<year>\d{4})-
         (?P<month>\d{2})-
         (?P<day>\d{2})@
         (?P<hour>\d{2}):
         (?P<minute>\d{2}):
         (?P<second>\d{2})
+        )
         ~
         $
         """,
@@ -158,6 +172,9 @@ class RemoveAnsibleBackups(object):
         self.verbose: Optional[bool] = module.params.get("verbose")
         self.path: str = module.params.get("path")
         self.hold: int = module.params.get("hold")
+
+        if self.hold < 0:
+            module.fail_json(msg=f"hold must be 0 or greater, got {self.hold}.")
 
     def run(self) -> Dict[str, object]:
         """
@@ -209,7 +226,13 @@ class RemoveAnsibleBackups(object):
                 if self.BACKUP_FILE_PATTERN.match(filename):
                     matched_files.append(full_path)
 
-        matched_files.sort()
+        # Oldest first by the timestamp in the name (not by path: the pid comes first).
+        matched_files.sort(
+            key=lambda path: (
+                self.BACKUP_FILE_PATTERN.match(os.path.basename(path)).group("timestamp"),
+                path,
+            )
+        )
 
         for backup_file in matched_files:
             file_name = os.path.basename(backup_file)

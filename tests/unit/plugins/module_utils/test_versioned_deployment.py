@@ -104,7 +104,7 @@ def test_check_mode_plans_without_changing(layout):
 
     result = run(p, check_mode=True)
 
-    assert result.result["changed"] is False
+    assert result.result["changed"] is True  # check mode predicts the change
     assert result.result["needs_update"] is True
     assert result.result["plan"]["tool"] == {"copy": True, "perms": True, "cap": False, "link": True}
     assert not os.path.exists(p["install_dir"])
@@ -186,3 +186,17 @@ def test_caps_normalize(raw, expected):
 def test_getcap_output_parsing(out):
     caps = vd._Caps(DeployModule({}))
     assert caps._parse_getcap_output("/x/tool", out).value == "cap_net_bind_service=ep"
+
+
+def test_check_only_probe_reports_unchanged(layout):
+    """The action plugin probes with check_only=true; that probe must not claim a change."""
+    p = dict(params(*layout), check_only=True)
+    result = run(p)
+    assert (result.result["changed"], result.result["needs_update"]) == (False, True)
+
+
+def test_check_mode_when_up_to_date(layout):
+    p = params(*layout)
+    run(p)
+    result = run(p, check_mode=True)
+    assert (result.result["changed"], result.result["needs_update"]) == (False, False)

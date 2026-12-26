@@ -244,3 +244,11 @@ def test_absent_without_requirements_removes_files(cache):
 
 def _must_not_run(self):
     raise AssertionError("run() must not start")
+
+
+@pytest.mark.parametrize("name", ["../etc/x", "a/b", "..", "."])
+def test_unsafe_name_is_rejected(name):
+    """The name became part of the file paths: state=absent with '../x' removed files outside the cache."""
+    module = importlib.import_module(MODULE)
+    with pytest.raises(SystemExit, match="invalid name"):
+        module.PipRequirements(FakeModule({"state": "absent", "name": name, "requirements": None}))

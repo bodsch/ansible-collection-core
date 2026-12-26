@@ -43,6 +43,13 @@ attributes:
   check_mode:
     description: Can run in check_mode and return changed status prediction without modifying target.
     support: full
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: posix
 
 notes:
   - This module accepts no parameters.
@@ -54,9 +61,9 @@ EXAMPLES = r"""
   bodsch.core.check_mode:
   register: _check_mode
 
-- name: Store check mode in a fact
+- name: Store check mode in a fact (not named check_mode, a reserved name)
   ansible.builtin.set_fact:
-    check_mode: "{{ _check_mode.check_mode }}"
+    effective_check_mode: "{{ _check_mode.check_mode }}"
 
 - name: Print current check mode state
   ansible.builtin.debug:

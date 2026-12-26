@@ -663,8 +663,11 @@ class BinaryDeploy:
         )
 
         if check_only:
+            # Ansible's check mode predicts the change; an explicit check_only probe
+            # (used by the action plugin) reports changed=false.
+            predicted = bool(needs_update) and bool(self._module.check_mode) and not p["check_only"]
             self._module.exit_json(
-                changed=False, activated=activated, needs_update=needs_update, plan=plan
+                changed=predicted, activated=activated, needs_update=needs_update, plan=plan
             )
 
         changed = False

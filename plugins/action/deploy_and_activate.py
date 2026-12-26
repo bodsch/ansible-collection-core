@@ -338,9 +338,9 @@ class ActionModule(ActionBase):
         display.vv(f" - probe_args         : {probe_args}")
         probe = self._probe_remote(tmp=tmp, task_vars=task_vars, module_args=probe_args)
 
-        # Check mode: never change.
-        if bool(task_vars.get("ansible_check_mode", False)):
-            probe["changed"] = False
+        # Check mode: change nothing, but predict the change.
+        if self._play_context.check_mode:
+            probe["changed"] = bool(probe.get("needs_update", False))
             return probe
 
         # Early exit if nothing to do.

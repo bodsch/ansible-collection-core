@@ -43,3 +43,110 @@ def test_missing_dirsync_fails_with_install_hint(tmp_path, check_mode):
     assert "Failed to import the required Python library" in result.result["msg"]
     assert result.result.get("exception"), "the original ImportError should be passed on"
     assert not any(dst.iterdir()), "nothing may be written"
+
+
+# --- with the real dirsync (skipped where it is not installed) --------------------------
+
+
+@pytest.fixture
+def dirs(tmp_path):
+    pytest.importorskip("dirsync")
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    (src / "sub").mkdir(parents=True)
+    (src / "a.conf").write_text("a")
+    (src / "b.log").write_text("b")
+    (src / "sub" / "c.conf").write_text("c")
+    dst.mkdir()
+    return src, dst
+
+
+def sync(src, dst, **args):
+    module = importlib.import_module(MODULE)
+    return run_module_main(module, {"source_directory": str(src), "destination_directory": str(dst), **args}).result
+
+
+def files(path):
+    return sorted(str(p.relative_to(path)) for p in path.rglob("*") if p.is_file())
+
+
+def test_sync_then_unchanged(dirs):
+    src, dst = dirs
+    assert sync(src, dst)["changed"] is True
+    assert files(dst) == ["a.conf", "b.log", "sub/c.conf"]
+    assert sync(src, dst)["changed"] is False
+
+
+def test_updated_file_is_changed(dirs):
+    """dirsync logs 'files were updated by content/timestamp'; that was reported as unchanged."""
+    src, dst = dirs
+    sync(src, dst)
+    (src / "a.conf").write_text("new content")
+    result = sync(src, dst)
+    assert result["changed"] is True and (dst / "a.conf").read_text() == "new content"
+
+
+def test_purge_is_changed(dirs):
+    """Purged files were reported as unchanged."""
+    src, dst = dirs
+    sync(src, dst)
+    (src / "b.log").unlink()
+    result = sync(src, dst, arguments={"purge": True})
+    assert result["changed"] is True and files(dst) == ["a.conf", "sub/c.conf"]
+
+
+def test_exclude_pattern(dirs):
+    """dirsync expects lists of regexes; the combined string was split into single characters."""
+    src, dst = dirs
+    sync(src, dst, exclude_pattern=[r"\.log$"])
+    assert files(dst) == ["a.conf", "sub/c.conf"]
+
+
+def test_include_pattern_overrides_exclude(dirs):
+    src, dst = dirs
+    sync(src, dst, exclude_pattern=[r".*\.log$", r".*\.conf$"], include_pattern=[r"^a\.conf$"])
+    assert files(dst) == ["a.conf"]
+
+
+def test_create_missing_destination(dirs):
+    """arguments.create was documented but the missing destination was rejected before."""
+    src, dst = dirs
+    target = dst / "new"
+    result = sync(src, target, arguments={"create": True})
+    assert result["changed"] is True and files(target) == ["a.conf", "b.log", "sub/c.conf"]
+
+
+def test_missing_destination_without_create(dirs):
+    src, dst = dirs
+    result = sync(src, dst / "new")
+    assert result["failed"] is True and "destination" in result["msg"]
+
+
+def test_destination_modes_are_kept(dirs):
+    """force=True made dirsync chmod every target directory to 1911 (= 0o3567, world-writable)
+    and its parent too; updated files got 1638 (= 0o3146)."""
+    src, dst = dirs
+    dst.chmod(0o750)
+    sync(src, dst)
+    (dst / "a.conf").chmod(0o640)
+    (src / "a.conf").write_text("new content")
+    sync(src, dst)
+    assert dst.stat().st_mode & 0o7777 == 0o750
+    assert dst.parent.stat().st_mode & 0o7777 != 0o3567
+    assert (dst / "sub").stat().st_mode & 0o7777 & 0o7002 == 0
+    assert (dst / "a.conf").stat().st_mode & 0o7777 & 0o7002 == 0
+
+
+def test_copy_errors_fail(dirs, monkeypatch):
+    """dirsync logs a failed copy and goes on; that was reported as success."""
+    import dirsync.syncer
+    real_copy2 = dirsync.syncer.shutil.copy2
+
+    def copy2(src, dst, *args, **kwargs):
+        if src.endswith("b.log"):
+            raise OSError(28, "No space left on device")
+        return real_copy2(src, dst, *args, **kwargs)
+
+    src, dst = dirs
+    monkeypatch.setattr(dirsync.syncer.shutil, "copy2", copy2)
+    result = sync(src, dst)
+    assert result["failed"] is True and "errors in copying 1 files" in result["msg"]

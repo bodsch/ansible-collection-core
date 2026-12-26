@@ -95,6 +95,17 @@ options:
       - Only compute the plan, change nothing.
     type: bool
     default: false
+attributes:
+  check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
+    support: full
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: linux
 author:
   - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
 """
@@ -113,7 +124,9 @@ EXAMPLES = r"""
 
 RETURN = r"""
 changed:
-  description: Whether anything changed.
+  description:
+    - Whether anything changed.
+    - In check mode whether anything would change (same as RV(needs_update)); always C(false) with O(check_only=true).
   type: bool
   returned: always
   sample: false
