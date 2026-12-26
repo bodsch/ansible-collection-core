@@ -358,7 +358,12 @@ class OpenVPNCrl:
         if os.path.isfile(self.crl_file):
             os.remove(self.crl_file)
 
-        ersa = EasyRSA(module=self.module, force=True, working_dir=self.working_dir)
+        ersa = EasyRSA(
+            module=self.module,
+            force=True,
+            pki_dir=self.pki_dir,
+            working_dir=self.working_dir,
+        )
 
         rc, changed, msg = ersa.gen_crl()
 

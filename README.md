@@ -128,7 +128,7 @@ Usage examples are in [plugins/README.md](./plugins/README.md).
 | [bodsch.core.clients_type](./plugins/filter/openvpn_persistent_pool.py)           | Select OpenVPN clients by type: `static` (default) or `roadrunner`. |
 | [bodsch.core.compare_list](./plugins/filter/verify.py)                            | Return the items of the first list that are also in the second. |
 | [bodsch.core.config_bool](./plugins/filter/types.py)                              | Turn a boolean into a string (`yes` / `no` by default). |
-| [bodsch.core.directory_path](./plugins/filter/directory_path.py)                  | Extract cache directory paths from nginx cache definitions. |
+| [bodsch.core.directory_path](./plugins/filter/directory_path.py)                  | Turn a list of paths into a list of `{path: ...}` dicts. |
 | [bodsch.core.dns_lookup](./plugins/filter/dns.py)                                 | Resolve a name (A and AAAA records) and return the result as a dictionary. Needs `dnspython`. |
 | [bodsch.core.f2b_merge_jails](./plugins/filter/fail2ban_jails.py)                 | Merge two lists of Fail2Ban jail definitions by jail name. |
 | [bodsch.core.fstypes](./plugins/filter/mount_fstypes.py)                          | List the `fstype` of every mount definition. |
@@ -149,7 +149,7 @@ Usage examples are in [plugins/README.md](./plugins/README.md).
 | [bodsch.core.tls_directory](./plugins/filter/support_tls.py)                      | Return the common directory of the CA, certificate and key files; none if they are missing or in different directories. |
 | [bodsch.core.type](./plugins/filter/types.py)                                     | Return the canonical Python type name (`str`, `int`, `dict`, ...). |
 | [bodsch.core.union_by](./plugins/filter/union_by.py)                              | Combine a list of dictionaries with a list of defaults by a key. |
-| [bodsch.core.upgrade](./plugins/filter/verify.py)                                 | Decide from two `stat` results whether an installed binary must be upgraded. |
+| [bodsch.core.upgrade](./plugins/filter/verify.py)                                 | Decide from two `stat` results whether an installed binary must be upgraded (true if the binary is a plain file, not a symlink). |
 | [bodsch.core.verify_syslog_options](./plugins/filter/syslog_ng.py)                | Adapt syslog-ng global options to the syslog-ng version (`stats_freq` / `stats`). |
 
 ```yaml

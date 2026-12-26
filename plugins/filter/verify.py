@@ -10,6 +10,8 @@ display = Display()
 
 
 class FilterModule:
+    """List comparison and upgrade detection filters."""
+
     def filters(self):
         return {
             "compare_list": self.compare_list,
@@ -18,7 +20,7 @@ class FilterModule:
 
     def compare_list(self, data_list, compare_to_list):
         """
-        compare two lists
+        Return the items of O(data_list) that are also in O(compare_to_list), in the order of O(data_list).
         """
         display.vv(f"bodsch.core.compare_list({data_list}, {compare_to_list})")
 
@@ -33,30 +35,17 @@ class FilterModule:
 
     def upgrade(self, install_path, bin_path):
         """
-        upgrade ...
+        Return True when O(bin_path) is a plain file (not a symlink), i.e. an old
+        installation that has to be replaced by the versioned layout.
+
+        Both arguments are registered ansible.builtin.stat results. A result without
+        C(stat) (failed or skipped task) counts as "does not exist".
+        O(install_path) is accepted for compatibility; it does not change the result.
         """
         display.vv(f"bodsch.core.upgrade({install_path}, {bin_path})")
 
-        directory = None
-        link_to_bin = None
-
-        install_path_stats = install_path.get("stat", None)
-        bin_path_stats = bin_path.get("stat", None)
-        install_path_exists = install_path_stats.get("exists", False)
-        bin_path_exists = bin_path_stats.get("exists", False)
-
-        if install_path_exists:
-            directory = install_path_stats.get("isdir", False)
-
-        if bin_path_exists:
-            link_to_bin = bin_path_stats.get("islnk", False)
-
-        if bin_path_exists and not link_to_bin:
-            result = True
-        elif install_path_exists and directory:
-            result = False
-        else:
-            result = False
+        bin_stat = (bin_path or {}).get("stat") or {}
+        result = bool(bin_stat.get("exists", False) and not bin_stat.get("islnk", False))
 
         display.vv(f"return : {result}")
         return result

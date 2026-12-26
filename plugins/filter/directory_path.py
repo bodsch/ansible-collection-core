@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ansible.errors import AnsibleFilterError
 from ansible.utils.display import Display
 
 display = Display()
@@ -30,7 +31,7 @@ class FilterModule:
         data: list[str],
     ) -> list[dict[str, str]]:
         """
-        Extract cache directory paths from nginx cache definitions.
+        Turn a list of paths into a list of C({path: ...}) dicts.
 
         Input example:
             ['/var/log/nextcloud', '/var/www/nc_data']
@@ -43,18 +44,21 @@ class FilterModule:
 
         Args:
             data:
-                List of cache configuration dictionaries.
+                List of paths.
 
         Returns:
-            List of dictionaries containing only the cache path.
+            One C({path: <item>}) dict per item.
+
+        Raises:
+            AnsibleFilterError: if O(data) is not a list.
         """
         display.vv(
             f"bodsch.core.directory_path(data={data})"
         )
 
         if not isinstance(data, list):
-            raise TypeError(
-                "directory_path expects a list of dictionaries."
+            raise AnsibleFilterError(
+                f"directory_path expects a list of paths, got {type(data).__name__}"
             )
 
         result = cls._extract_paths(data)
@@ -74,7 +78,7 @@ class FilterModule:
 
         Args:
             data:
-                Source cache configuration list.
+                List of paths.
 
         Returns:
             Normalized path dictionaries.

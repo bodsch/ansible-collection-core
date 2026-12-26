@@ -71,8 +71,10 @@ class Checksum:
         Validate (and optionally reset) a checksum file against given data.
 
         Behavior:
-          - If ``data`` is ``None`` and ``checksum_file`` exists, the checksum file is removed.
-          - If ``checksum_file`` exists, its first line is treated as the previous checksum.
+          - If ``data`` is ``None`` and ``checksum_file`` exists, the checksum file is removed;
+            the checksum of ``None`` is that of an empty string.
+          - If ``checksum_file`` exists, its first line is treated as the previous checksum
+            (an empty file counts as no previous checksum).
           - A new checksum is computed from ``data`` and compared to the previous one.
 
         Args:
@@ -90,17 +92,10 @@ class Checksum:
             ValueError: If the hash algorithm used internally is unsupported.
             AttributeError: If the normalized data does not support ``encode("utf-8")``.
         """
-        # self.module.log(msg=f" - checksum_file '{checksum_file}'")
-        old_checksum: Optional[str] = None
+        if data is None and os.path.exists(checksum_file):
+            os.remove(checksum_file)
 
-        if not isinstance(data, str) or not isinstance(data, dict):
-            # self.module.log(msg=f" - {type(data)} {len(data)}")
-            if data is None and os.path.exists(checksum_file):
-                os.remove(checksum_file)
-
-        if os.path.exists(checksum_file):
-            with open(checksum_file, "r") as f:
-                old_checksum = f.readlines()[0].strip()
+        old_checksum = self._read_checksum(checksum_file)
 
         _data = self._harmonize_data(data)
         checksum = self.checksum(_data)
@@ -130,18 +125,13 @@ class Checksum:
                     ``data_file`` is not a file.
                 old_checksum: Previously stored checksum (first line), or empty string if not available.
         """
-        # self.module.log(msg=f" - checksum_file '{checksum_file}'")
-        old_checksum = ""
-
         if not os.path.exists(data_file) and os.path.exists(checksum_file):
             """
             remove checksum_file, when data_file are removed
             """
             os.remove(checksum_file)
 
-        if os.path.exists(checksum_file):
-            with open(checksum_file, "r", encoding="utf-8") as f:
-                old_checksum = f.readlines()[0].strip()
+        old_checksum = self._read_checksum(checksum_file) or ""
 
         checksum_from_file = self.checksum_from_file(data_file)
         changed = not (old_checksum == checksum_from_file)
@@ -204,6 +194,20 @@ class Checksum:
             with open(checksum_file, "w", encoding="utf-8") as f:
                 f.write(checksum + "\n")
 
+    def _read_checksum(self, checksum_file: str) -> Optional[str]:
+        """
+        Return the first line of O(checksum_file), stripped.
+
+        Returns None if the file does not exist or is empty.
+        """
+        if not os.path.exists(checksum_file):
+            return None
+
+        with open(checksum_file, "r", encoding="utf-8") as f:
+            line = f.readline().strip()
+
+        return line or None
+
     def _harmonize_data(self, data: Any) -> Any:
         """
         Normalize data into a stable representation for hashing.
@@ -212,6 +216,7 @@ class Checksum:
           - dict: JSON serialized with sorted keys
           - list: Concatenation of stringified elements
           - str: returned as-is
+          - None: empty string
           - other: returns ``data.copy()``
 
         Args:
@@ -232,6 +237,8 @@ class Checksum:
             _data = "".join(str(x) for x in data)
         elif isinstance(data, str):
             _data = data
+        elif data is None:
+            _data = ""
         else:
             _data = data.copy()
 

@@ -1,25 +1,28 @@
-from __future__ import annotations
+# -*- coding: utf-8 -*-
+
+# (c) 2026, Bodo Schulz <bodo@boone-schulz.de>
+# Apache-2.0 (see LICENSE or https://opensource.org/license/apache-2-0)
+# SPDX-License-Identifier: Apache-2.0
 
 """
 Compatibility helpers for using passlib 1.7.4 with bcrypt 5.x.
 
 Background
 ----------
-passlib 1.7.4 performs a bcrypt backend self-test during import that uses a test
-secret longer than 72 bytes. bcrypt 5.x raises a ValueError for inputs longer
-than 72 bytes instead of silently truncating. This can abort imports of
-passlib.apache (and other passlib components) even before user code runs.
+passlib 1.7.4 performs a bcrypt backend self-test (when the backend is loaded) that
+uses a test secret longer than 72 bytes. bcrypt 5.x raises a ValueError for inputs
+longer than 72 bytes instead of silently truncating, so passlib fails before user
+code runs.
 
-This module applies a targeted runtime patch:
-- Patch bcrypt.hashpw/checkpw to truncate inputs to 72 bytes (bcrypt's effective
-  input limit) so that passlib's self-tests do not crash.
-- Patch passlib.handlers.bcrypt.detect_wrap_bug() to handle the ValueError and
-  proceed with the wraparound test.
-
-The patch restores passlib importability on systems that ship passlib 1.7.4
-together with bcrypt 5.x.
+This module applies a targeted runtime patch: bcrypt.hashpw/checkpw truncate inputs
+to 72 bytes (bcrypt's effective input limit), which restores the bcrypt 4 behaviour
+that passlib relies on. That alone is enough; passlib's ``detect_wrap_bug`` is a local
+function of ``_finalize_backend_mixin`` in 1.7.4 and cannot (and need not) be patched.
 """
 
+from __future__ import annotations
+
+import re
 import importlib.metadata
 from importlib.metadata import PackageNotFoundError
 
@@ -44,13 +47,14 @@ def _major_version(dist_name: str) -> int | None:
     except PackageNotFoundError:
         return None
 
-    # Extract the first dot-separated segment and keep digits only
-    # (works for typical versions like "5.0.1", "5rc1", "5.post1", etc.).
-    head = v.split(".", 1)[0]
-    try:
-        return int("".join(ch for ch in head if ch.isdigit()) or head)
-    except ValueError:
-        return None
+    # leading digits only: "5.0.1" -> 5, "5rc1" -> 5, "dev" -> None
+    match = re.match(r"\d+", v)
+    return int(match.group()) if match else None
+
+
+def _truncate(secret: bytes) -> bytes:
+    """Return O(secret) as bytes, cut to bcrypt's effective limit of 72 bytes."""
+    return bytes(secret)[:72]
 
 
 def apply_passlib_bcrypt5_compat(module) -> None:
@@ -59,14 +63,10 @@ def apply_passlib_bcrypt5_compat(module) -> None:
 
     What this does
     -------------
-    1) Patches ``bcrypt.hashpw`` and ``bcrypt.checkpw`` to truncate any password
-       input longer than 72 bytes to 72 bytes. This prevents bcrypt 5.x from
-       raising ``ValueError`` when passlib runs its internal self-tests during
-       import. The patch is applied only once per Python process.
-
-    2) Patches ``passlib.handlers.bcrypt.detect_wrap_bug`` to tolerate the
-       bcrypt 5.x ``ValueError`` during the wraparound self-test and continue
-       the test using a 72-byte truncated secret.
+    Patches ``bcrypt.hashpw`` and ``bcrypt.checkpw`` to truncate any password
+    input longer than 72 bytes to 72 bytes. This prevents bcrypt 5.x from
+    raising ``ValueError`` when passlib runs its internal self-tests.
+    The patch is applied only once per Python process.
 
     Preconditions
     -------------
@@ -101,12 +101,9 @@ def apply_passlib_bcrypt5_compat(module) -> None:
     module.log(f"  - passlib_major {passlib_major}")
     module.log(f"  - bcrypt_major  {bcrypt_major}")
 
-    if passlib_major is None or bcrypt_major is None:
-        return
-    if bcrypt_major < 5:
+    if passlib_major != 1 or bcrypt_major is None or bcrypt_major < 5:
         return
 
-    # --- Patch 1: bcrypt itself (so passlib self-tests don't crash) ---
     import bcrypt as _bcrypt  # bcrypt package
 
     if not getattr(_bcrypt, "_passlib_compat_applied", False):
@@ -124,11 +121,7 @@ def apply_passlib_bcrypt5_compat(module) -> None:
             Returns:
                 The bcrypt hash as bytes.
             """
-            if isinstance(secret, bytearray):
-                secret = bytes(secret)
-            if len(secret) > 72:
-                secret = secret[:72]
-            return _orig_hashpw(secret, salt)
+            return _orig_hashpw(_truncate(secret), salt)
 
         def checkpw(secret: bytes, hashed: bytes) -> bool:
             """
@@ -141,70 +134,10 @@ def apply_passlib_bcrypt5_compat(module) -> None:
             Returns:
                 True if the password matches, otherwise False.
             """
-            if isinstance(secret, bytearray):
-                secret = bytes(secret)
-            if len(secret) > 72:
-                secret = secret[:72]
-            return _orig_checkpw(secret, hashed)
+            return _orig_checkpw(_truncate(secret), hashed)
 
         _bcrypt.hashpw = hashpw  # type: ignore[assignment]
         _bcrypt.checkpw = checkpw  # type: ignore[assignment]
         _bcrypt._passlib_compat_applied = True
 
         module.log("  - patched bcrypt.hashpw/checkpw for >72 truncation")
-
-    # --- Patch 2: passlib detect_wrap_bug() (handle bcrypt>=5 behavior) ---
-    import passlib.handlers.bcrypt as pl_bcrypt  # noqa: WPS433 (runtime patch)
-
-    if getattr(pl_bcrypt, "_bcrypt5_compat_applied", False):
-        return
-
-    def detect_wrap_bug_patched(ident: str) -> bool:
-        """
-        Replacement for passlib.handlers.bcrypt.detect_wrap_bug().
-
-        passlib's original implementation performs a detection routine to test
-        for a historical bcrypt "wraparound" bug. The routine uses a test secret
-        longer than 72 bytes. With bcrypt 5.x, this can raise ``ValueError``.
-        This patched version catches that error, truncates the secret to 72
-        bytes, and completes the verification checks.
-
-        Args:
-            ident: The bcrypt identifier prefix (e.g. "$2a$", "$2b$", etc.)
-                as provided by passlib.
-
-        Returns:
-            True if the backend appears to exhibit the wraparound bug,
-            otherwise False.
-
-        Raises:
-            RuntimeError: If the backend fails the expected self-test checks.
-        """
-        secret = (b"0123456789" * 26)[:255]
-
-        bug_hash = (
-            ident.encode("ascii")
-            + b"04$R1lJ2gkNaoPGdafE.H.16.nVyh2niHsGJhayOHLMiXlI45o8/DU.6"
-        )
-        try:
-            if pl_bcrypt.bcrypt.verify(secret, bug_hash):
-                return True
-        except ValueError:
-            # bcrypt>=5 kann bei >72 Bytes explizit ValueError werfen
-            secret = secret[:72]
-
-        correct_hash = (
-            ident.encode("ascii")
-            + b"04$R1lJ2gkNaoPGdafE.H.16.1MKHPvmKwryeulRe225LKProWYwt9Oi"
-        )
-        if not pl_bcrypt.bcrypt.verify(secret, correct_hash):
-            raise RuntimeError(
-                f"bcrypt backend failed wraparound self-test for ident={ident!r}"
-            )
-
-        return False
-
-    pl_bcrypt.detect_wrap_bug = detect_wrap_bug_patched  # type: ignore[assignment]
-    pl_bcrypt._bcrypt5_compat_applied = True
-
-    module.log("  - patched passlib.handlers.bcrypt.detect_wrap_bug")

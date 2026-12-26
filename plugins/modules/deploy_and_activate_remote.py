@@ -86,7 +86,8 @@ options:
     default: "0755"
   cleanup_on_failure:
     description:
-      - Remove O(install_dir) if an error occurs while applying changes.
+      - Remove O(install_dir) if an error occurs while applying changes and the directory
+        was created by this run. An existing O(install_dir) (e.g. the active version) is kept.
     type: bool
     default: true
   check_only:

@@ -28,7 +28,7 @@ def compare_two_lists(list1: list, list2: list, debug=False):
 
     changed = not (len(diff) == 0)
     if debug:
-        if not changed:
+        if changed:
             debug_msg.append(f"There are {len(diff)} differences:")
             debug_msg.append(f"  {diff[:5]}")
 

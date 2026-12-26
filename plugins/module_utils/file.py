@@ -9,13 +9,15 @@ import os
 
 def create_link(source, destination, force=False):
     """
-    create a link ..
+    Create the symlink O(destination) -> O(source).
+
+    With O(force), an existing O(destination) (file or symlink, also a dangling one)
+    is removed first; without it, an existing destination raises FileExistsError.
     """
-    if force:
+    if force and os.path.lexists(destination):
         os.remove(destination)
-        os.symlink(source, destination)
-    else:
-        os.symlink(source, destination)
+
+    os.symlink(source, destination)
 
 
 def remove_file(file_name):

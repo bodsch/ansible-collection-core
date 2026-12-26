@@ -534,14 +534,17 @@ class Deb822RepoManager:
             self._safe_unlink(tmp_raw)
             if tmp_final != tmp_raw:
                 self._safe_unlink(tmp_final)
-            self._ensure_mode(dest, file_mode, check_mode=check_mode)
+            mode_changed = self._ensure_mode(dest, file_mode, check_mode=check_mode)
             return KeyResult(
-                changed=False,
+                changed=mode_changed,
                 key_path=dest,
                 deb_path=None,
                 package_name=None,
                 package_version=None,
-                messages=tuple(messages + ["key unchanged"]),
+                messages=tuple(
+                    messages
+                    + (["key unchanged, mode updated"] if mode_changed else ["key unchanged"])
+                ),
             )
 
         if check_mode:
@@ -605,24 +608,30 @@ class Deb822RepoManager:
         file_mode = self._parse_mode(key_cfg.get("mode", "0644"))
         checksum = key_cfg.get("checksum")
 
-        # Ensure deb file on disk (idempotent by hash compare)
-        deb_changed = self._ensure_downloaded_file(
-            url=url,
-            dest=deb_path,
-            mode=file_mode,
-            checksum=checksum,
-            check_mode=check_mode,
-        )
-
-        # Extract package metadata from deb
-        pkg_name, pkg_ver = self._dpkg_deb_fields(deb_path)
+        if check_mode:
+            # Nothing is written in check mode: read the package metadata from the
+            # downloaded temp file instead of a deb_path that may not exist yet.
+            tmp, tmp_sha = self._download_to_temp(url=url, checksum=checksum)
+            try:
+                deb_changed = not (
+                    os.path.exists(deb_path) and self._sha256_file(deb_path) == tmp_sha
+                ) or self._ensure_mode(deb_path, file_mode, check_mode=True)
+                pkg_name, pkg_ver, keyring_path = self._deb_metadata(tmp, key_cfg)
+            finally:
+                self._safe_unlink(tmp)
+        else:
+            # Ensure deb file on disk (idempotent by hash compare)
+            deb_changed = self._ensure_downloaded_file(
+                url=url,
+                dest=deb_path,
+                mode=file_mode,
+                checksum=checksum,
+                check_mode=False,
+            )
+            pkg_name, pkg_ver, keyring_path = self._deb_metadata(deb_path, key_cfg)
 
         installed_ver = self._dpkg_query_version(pkg_name)
         needs_install = (installed_ver is None) or (installed_ver != pkg_ver)
-
-        keyring_path = key_cfg.get("deb_keyring_path")
-        if not keyring_path:
-            keyring_path = self._find_keyring_path_in_deb(deb_path)
 
         msgs: List[str] = []
         if deb_changed:
@@ -675,6 +684,20 @@ class Deb822RepoManager:
             messages=tuple(msgs + ["install not required"]),
         )
 
+    def _deb_metadata(
+        self, deb_file: str, key_cfg: Mapping[str, Any]
+    ) -> Tuple[str, str, str]:
+        """
+        Return package name, version and keyring path of a keyring ``.deb``.
+
+        The keyring path is ``key_cfg.deb_keyring_path`` or, if unset, read from the package contents.
+        """
+        pkg_name, pkg_ver = self._dpkg_deb_fields(deb_file)
+        keyring_path = key_cfg.get("deb_keyring_path") or self._find_keyring_path_in_deb(
+            deb_file
+        )
+        return pkg_name, pkg_ver, keyring_path
+
     # -------------------------
     # Helpers: download / files
     # -------------------------
@@ -723,7 +746,7 @@ class Deb822RepoManager:
             check_mode: If True, do not write any files.
 
         Returns:
-            True if the destination would change/changed, otherwise False.
+            True if the destination's content or mode would change/changed, otherwise False.
         """
         self._m.log(
             f"Deb822RepoManager::_ensure_downloaded_file(url: {url}, dest: {dest}, mode: {mode}, checksum: {checksum}, check_mode: {check_mode})"
@@ -733,8 +756,7 @@ class Deb822RepoManager:
         # Compare hash to dest
         if os.path.exists(dest) and self._sha256_file(dest) == tmp_sha:
             self._safe_unlink(tmp)
-            self._ensure_mode(dest, mode, check_mode=check_mode)
-            return False
+            return self._ensure_mode(dest, mode, check_mode=check_mode)
 
         if check_mode:
             self._safe_unlink(tmp)
@@ -806,7 +828,7 @@ class Deb822RepoManager:
             check_mode: If True, do not write any files.
 
         Returns:
-            True if the file would change/changed, otherwise False.
+            True if the content or the mode would change/changed, otherwise False.
         """
         self._m.log(
             f"Deb822RepoManager::_ensure_file_contents(dest: {dest}, data, mode: {mode}, check_mode: {check_mode})"
@@ -821,8 +843,7 @@ class Deb822RepoManager:
                 self._m.fail_json(msg=f"Failed to read {dest}: {exc!s}")
 
         if current == data:
-            self._ensure_mode(dest, mode, check_mode=check_mode)
-            return False
+            return self._ensure_mode(dest, mode, check_mode=check_mode)
 
         if check_mode:
             return True
@@ -868,7 +889,7 @@ class Deb822RepoManager:
 
         self._ensure_mode(dest, mode, check_mode=False)
 
-    def _ensure_mode(self, path: str, mode: int, *, check_mode: bool) -> None:
+    def _ensure_mode(self, path: str, mode: int, *, check_mode: bool) -> bool:
         """
         Ensure a file has the desired permission bits.
 
@@ -876,25 +897,29 @@ class Deb822RepoManager:
             path: File path.
             mode: File permissions mode (octal int).
             check_mode: If True, do not chmod, only evaluate.
+
+        Returns:
+            True if the mode was changed (or would be changed in check mode), otherwise False.
         """
         self._m.log(
             f"Deb822RepoManager::_ensure_mode(path: {path}, mode: {mode}, check_mode: {check_mode})"
         )
 
         if not os.path.exists(path):
-            return
+            return False
         try:
             st = os.stat(path)
         except OSError:
-            return
+            return False
         if (st.st_mode & 0o777) == mode:
-            return
+            return False
         if check_mode:
-            return
+            return True
         try:
             os.chmod(path, mode)
         except OSError as exc:
             self._m.fail_json(msg=f"Failed to chmod {path} to {oct(mode)}: {exc!s}")
+        return True
 
     def _sha256_file(self, path: str) -> str:
         """

@@ -29,7 +29,7 @@ description:
 
 notes:
   - This file implements Ansible filter plugins.
-  - The filters are exposed as C(f2b_merge_jails) and C(merge_jails).
+  - The filter is exposed as C(f2b_merge_jails).
   - The filter expects both inputs to be lists of dictionaries containing a
     C(name) key.
 
@@ -39,11 +39,7 @@ options: {}
 EXAMPLES = r"""
 - name: Merge jail defaults with user-defined jail overrides
   ansible.builtin.set_fact:
-    merged_jails: "{{ fail2ban_jail_defaults | f2b_merge_jails(fail2ban_jails) }}"
-
-- name: Use the alias filter name
-  ansible.builtin.set_fact:
-    merged_jails: "{{ fail2ban_jail_defaults | merge_jails(fail2ban_jails) }}"
+    merged_jails: "{{ fail2ban_jail_defaults | bodsch.core.f2b_merge_jails(fail2ban_jails) }}"
 
 - name: Example input and merged output
   ansible.builtin.set_fact:
@@ -59,7 +55,7 @@ EXAMPLES = r"""
         bantime: 3600
       - name: dovecot
         enabled: true
-    merged_jails: "{{ fail2ban_jail_defaults | f2b_merge_jails(fail2ban_jails) }}"
+    merged_jails: "{{ fail2ban_jail_defaults | bodsch.core.f2b_merge_jails(fail2ban_jails) }}"
 """
 
 RETURN = r"""
@@ -103,67 +99,22 @@ class FilterModule:
             "f2b_merge_jails": self.merge_jails,
         }
 
-    def __merge_two_dicts(
-        self,
-        x: Mapping[str, Any],
-        y: Mapping[str, Any],
-    ) -> dict[str, Any]:
-        """
-        Merge two dictionaries without mutating the inputs.
-
-        Values from the second mapping override values from the first mapping.
-
-        Args:
-            x: Base dictionary.
-            y: Override dictionary.
-
-        Returns:
-            dict: New merged dictionary.
-        """
-        result = deepcopy(dict(x))
-        result.update(deepcopy(dict(y)))
-        return result
-
-    def __search(
-        self,
-        data: Sequence[Mapping[str, Any]],
-        name: str,
-    ) -> Mapping[str, Any] | None:
-        """
-        Search a list of jail definitions for a given jail name.
-
-        Args:
-            data: Sequence of jail dictionaries.
-            name: Jail name to search for.
-
-        Returns:
-            Optional[Mapping[str, Any]]: Matching jail dictionary or C(None).
-        """
-        for item in data:
-            if item.get("name") == name:
-                return item
-
-        return None
-
     def __sort_list(
         self,
         items: Sequence[Mapping[str, Any]],
         sort_key: str,
     ) -> list[dict[str, Any]]:
         """
-        Return a new list sorted by the given dictionary key.
+        Return a new list sorted by the given dictionary key (stable).
 
         Args:
-            items: Sequence of dictionaries to sort.
+            items: Sequence of dictionaries to sort (already copies).
             sort_key: Dictionary key used for sorting.
 
         Returns:
-            list: Sorted list of copied dictionaries.
+            list: Sorted list.
         """
-        return sorted(
-            (deepcopy(dict(item)) for item in items),
-            key=lambda item: item.get(sort_key, ""),
-        )
+        return sorted(items, key=lambda item: item.get(sort_key, ""))
 
     def __validate_entries(
         self,
@@ -235,23 +186,23 @@ class FilterModule:
         normalized_defaults = self.__validate_entries(defaults, "defaults")
         normalized_data = self.__validate_entries(data, "data")
 
-        if len(normalized_defaults) == 0:
-            return self.__sort_list(normalized_data, "name")
-
-        if len(normalized_data) == 0:
-            return self.__sort_list(normalized_defaults, "name")
+        # first default per name wins, like the former linear search
+        defaults_by_name: dict[Any, dict[str, Any]] = {}
+        for item in normalized_defaults:
+            defaults_by_name.setdefault(item["name"], item)
 
         result: list[dict[str, Any]] = []
         consumed_default_names = set()
 
         for item in normalized_data:
             jail_name = item["name"]
-            default_item = self.__search(normalized_defaults, jail_name)
+            default_item = defaults_by_name.get(jail_name)
 
             if default_item is None:
-                result.append(deepcopy(item))
+                result.append(item)
             else:
-                result.append(self.__merge_two_dicts(default_item, item))
+                # shallow merge: values from data replace the default's values
+                result.append({**deepcopy(default_item), **item})
                 consumed_default_names.add(jail_name)
 
         remaining_defaults = [

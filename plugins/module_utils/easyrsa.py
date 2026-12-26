@@ -35,8 +35,8 @@ class EasyRSA:
         dh_keysize: DH parameter size for DH generation.
         working_dir: Working directory context (currently not used for chdir).
         easyrsa: Resolved path to the ``easyrsa`` executable.
-        easyrsa_directory: Base directory used by some file existence checks
-            (defaults to ``/etc/easy-rsa``).
+        easyrsa_directory: Base directory whose ``pki`` subdirectory is used when
+            no ``pki_dir`` is given (defaults to ``/etc/easy-rsa``).
     """
 
     def __init__(
@@ -46,7 +46,7 @@ class EasyRSA:
         pki_dir: str = "",
         req_cn_ca: str = "",
         req_cn_server: str = "",
-        ca_keysize: int = 4086,
+        ca_keysize: int = 4096,
         dh_keysize: int = 2048,
         working_dir: str = "",
     ) -> None:
@@ -59,7 +59,7 @@ class EasyRSA:
                 ``module.params.get("force", False)``).
             pki_dir: Path to PKI directory (e.g. ``/etc/easy-rsa/pki``).
             req_cn_ca: CA request common name (CN) used for ``build-ca``.
-            req_cn_server: Server common name (CN) used for ``gen-req`` and ``sign-req``.
+            req_cn_server: Server common name (CN) used for ``gen-req`` (as ``--req-cn``) and ``sign-req``.
             ca_keysize: RSA key size for the CA.
             dh_keysize: DH parameter size.
             working_dir: Intended working directory for running commands (not applied).
@@ -91,6 +91,17 @@ class EasyRSA:
         self.easyrsa = module.get_bin_path("easyrsa", True)
 
         self.easyrsa_directory = "/etc/easy-rsa"
+
+    def _pki_path(self, *parts: str) -> str:
+        """
+        Return a path inside the PKI directory.
+
+        The PKI is O(pki_dir); without one it is C(<easyrsa_directory>/pki).
+        Both the idempotency checks and the checks after a command use this,
+        so they always look at the same place.
+        """
+        pki = self.pki_dir or os.path.join(self.easyrsa_directory, "pki")
+        return os.path.join(pki, *parts)
 
     # ----------------------------------------------------------------------------------------------
     # Public API - create
@@ -129,8 +140,8 @@ class EasyRSA:
 
         Performs an idempotency check using :meth:`validate_ca`. When the CA does not
         exist, this runs Easy-RSA in batch mode and checks for the existence of:
-          - ``<easyrsa_directory>/pki/ca.crt``
-          - ``<easyrsa_directory>/pki/private/ca.key``
+          - ``<pki>/ca.crt``
+          - ``<pki>/private/ca.key``
 
         Returns:
             tuple[int, bool, Union[str, list[str]]]: (rc, changed, output)
@@ -156,10 +167,7 @@ class EasyRSA:
         rc, out, err = self._exec(args)
         _output: Union[str, List[str]] = self.result_values(out, err)
 
-        ca_crt_file = os.path.join(self.easyrsa_directory, "pki", "ca.crt")
-        ca_key_file = os.path.join(self.easyrsa_directory, "pki", "private", "ca.key")
-
-        if os.path.exists(ca_crt_file) and os.path.exists(ca_key_file):
+        if self.validate_ca():
             rc = 0
             _output = "ca.crt and ca.key were successfully created."
         else:
@@ -172,7 +180,7 @@ class EasyRSA:
         Generate a certificate revocation list (CRL) via ``easyrsa gen-crl``.
 
         Performs an idempotency check using :meth:`validate_crl` and checks for
-        ``<easyrsa_directory>/pki/crl.pem`` after execution.
+        ``<pki>/crl.pem`` after execution.
 
         Returns:
             tuple[int, bool, Union[str, list[str]]]: (rc, changed, output)
@@ -199,9 +207,7 @@ class EasyRSA:
 
         _output: Union[str, List[str]] = self.result_values(out, err)
 
-        crl_pem_file = os.path.join(self.easyrsa_directory, "pki", "crl.pem")
-
-        if os.path.exists(crl_pem_file):
+        if self.validate_crl():
             rc = 0
             _output = "crl.pem were successfully created."
         else:
@@ -215,7 +221,7 @@ class EasyRSA:
         ``easyrsa gen-req <req_cn_server> nopass``.
 
         Performs an idempotency check using :meth:`validate_req` and checks for:
-          - ``<easyrsa_directory>/pki/reqs/<req_cn_server>.req`` after execution.
+          - ``<pki>/reqs/<req_cn_server>.req`` after execution.
 
         Returns:
             tuple[int, bool, Union[str, list[str]]]: (rc, changed, output)
@@ -231,8 +237,8 @@ class EasyRSA:
         args.append(self.easyrsa)
         args.append("--batch")
         # args.append(f"--pki-dir={self._pki_dir}")
-        if self.req_cn_ca:
-            args.append(f"--req-cn={self.req_cn_ca}")
+        if self.req_cn_server:
+            args.append(f"--req-cn={self.req_cn_server}")
         args.append("gen-req")
         args.append(self.req_cn_server)
         args.append("nopass")
@@ -240,11 +246,7 @@ class EasyRSA:
         rc, out, err = self._exec(args)
         _output: Union[str, List[str]] = self.result_values(out, err)
 
-        req_file = os.path.join(
-            self.easyrsa_directory, "pki", "reqs", f"{self.req_cn_server}.req"
-        )
-
-        if os.path.exists(req_file):
+        if self.validate_req():
             rc = 0
             _output = f"{self.req_cn_server}.req were successfully created."
         else:
@@ -258,7 +260,7 @@ class EasyRSA:
         ``easyrsa sign-req server <req_cn_server>``.
 
         Performs an idempotency check using :meth:`validate_sign` and checks for:
-          - ``<easyrsa_directory>/pki/issued/<req_cn_server>.crt`` after execution.
+          - ``<pki>/issued/<req_cn_server>.crt`` after execution.
 
         Returns:
             tuple[int, bool, Union[str, list[str]]]: (rc, changed, output)
@@ -268,7 +270,7 @@ class EasyRSA:
                 output: Combined stdout/stderr lines (list[str]) or a success message (str).
         """
         if self.validate_sign():
-            return (0, False, "certificate alread signed")
+            return (0, False, "certificate already signed")
 
         args: List[str] = []
         args.append(self.easyrsa)
@@ -281,11 +283,7 @@ class EasyRSA:
         rc, out, err = self._exec(args)
         _output: Union[str, List[str]] = self.result_values(out, err)
 
-        crt_file = os.path.join(
-            self.easyrsa_directory, "pki", "issued", f"{self.req_cn_server}.crt"
-        )
-
-        if os.path.exists(crt_file):
+        if self.validate_sign():
             rc = 0
             _output = f"{self.req_cn_server}.crt were successfully created."
         else:
@@ -298,7 +296,7 @@ class EasyRSA:
         Generate Diffie-Hellman parameters via ``easyrsa gen-dh``.
 
         Performs an idempotency check using :meth:`validate_dh` and checks for:
-          - ``<easyrsa_directory>/pki/dh.pem`` after execution.
+          - ``<pki>/dh.pem`` after execution.
 
         Returns:
             tuple[int, bool, Union[str, list[str]]]: (rc, changed, output)
@@ -321,9 +319,7 @@ class EasyRSA:
         rc, out, err = self._exec(args)
         _output: Union[str, List[str]] = self.result_values(out, err)
 
-        dh_pem_file = os.path.join(self.easyrsa_directory, "pki", "dh.pem")
-
-        if os.path.exists(dh_pem_file):
+        if self.validate_dh():
             rc = 0
             _output = "dh.pem were successfully created."
         else:
@@ -338,20 +334,17 @@ class EasyRSA:
         Check whether the PKI directory exists.
 
         Returns:
-            bool: True if ``self.pki_dir`` exists on disk, otherwise False.
+            bool: True if the PKI directory exists on disk, otherwise False.
         """
         self.module.log(msg="EasyRsa::validate_pki()")
 
-        if os.path.exists(self.pki_dir):
-            return True
-        else:
-            return False
+        return os.path.exists(self._pki_path())
 
     def validate_ca(self) -> bool:
         """
         Check whether the CA certificate and key exist.
 
-        Expected files (relative to ``self.pki_dir``):
+        Expected files (relative to the PKI directory):
           - ``ca.crt``
           - ``private/ca.key``
 
@@ -360,19 +353,15 @@ class EasyRSA:
         """
         self.module.log(msg="EasyRsa::validate__ca()")
 
-        ca_crt_file = os.path.join(self.pki_dir, "ca.crt")
-        ca_key_file = os.path.join(self.pki_dir, "private", "ca.key")
-
-        if os.path.exists(ca_crt_file) and os.path.exists(ca_key_file):
-            return True
-        else:
-            return False
+        return os.path.exists(self._pki_path("ca.crt")) and os.path.exists(
+            self._pki_path("private", "ca.key")
+        )
 
     def validate_crl(self) -> bool:
         """
         Check whether the CRL exists.
 
-        Expected file (relative to ``self.pki_dir``):
+        Expected file (relative to the PKI directory):
           - ``crl.pem``
 
         Returns:
@@ -380,18 +369,13 @@ class EasyRSA:
         """
         self.module.log(msg="EasyRsa::validate__crl()")
 
-        crl_pem_file = os.path.join(self.pki_dir, "crl.pem")
-
-        if os.path.exists(crl_pem_file):
-            return True
-        else:
-            return False
+        return os.path.exists(self._pki_path("crl.pem"))
 
     def validate_dh(self) -> bool:
         """
         Check whether the DH parameters file exists.
 
-        Expected file (relative to ``self.pki_dir``):
+        Expected file (relative to the PKI directory):
           - ``dh.pem``
 
         Returns:
@@ -399,18 +383,13 @@ class EasyRSA:
         """
         self.module.log(msg="EasyRsa::validate__dh()")
 
-        dh_pem_file = os.path.join(self.pki_dir, "dh.pem")
-
-        if os.path.exists(dh_pem_file):
-            return True
-        else:
-            return False
+        return os.path.exists(self._pki_path("dh.pem"))
 
     def validate_req(self) -> bool:
         """
         Check whether the server request (CSR) exists.
 
-        Expected file (relative to ``self.pki_dir``):
+        Expected file (relative to the PKI directory):
           - ``reqs/<req_cn_server>.req``
 
         Returns:
@@ -418,18 +397,13 @@ class EasyRSA:
         """
         self.module.log(msg="EasyRsa::validate__req()")
 
-        req_file = os.path.join(self.pki_dir, "reqs", f"{self.req_cn_server}.req")
-
-        if os.path.exists(req_file):
-            return True
-        else:
-            return False
+        return os.path.exists(self._pki_path("reqs", f"{self.req_cn_server}.req"))
 
     def validate_sign(self) -> bool:
         """
         Check whether the signed server certificate exists.
 
-        Expected file (relative to ``self.pki_dir``):
+        Expected file (relative to the PKI directory):
           - ``issued/<req_cn_server>.crt``
 
         Returns:
@@ -437,12 +411,7 @@ class EasyRSA:
         """
         self.module.log(msg="EasyRsa::validate__sign()")
 
-        crt_file = os.path.join(self.pki_dir, "issued", f"{self.req_cn_server}.crt")
-
-        if os.path.exists(crt_file):
-            return True
-        else:
-            return False
+        return os.path.exists(self._pki_path("issued", f"{self.req_cn_server}.crt"))
 
     # ----------------------------------------------------------------------------------------------
 

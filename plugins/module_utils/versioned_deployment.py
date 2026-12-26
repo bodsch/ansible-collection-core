@@ -1,5 +1,11 @@
+# -*- coding: utf-8 -*-
+
+# (c) 2026, Bodo Schulz <bodo@boone-schulz.de>
+# Apache-2.0 (see LICENSE or https://opensource.org/license/apache-2-0)
+# SPDX-License-Identifier: Apache-2.0
+
 """
-binary_deploy_impl.py
+versioned_deployment.py
 
 Idempotent deployment helper for versioned binaries with activation symlinks.
 
@@ -430,6 +436,30 @@ class BinaryDeploy:
         self._caps = _Caps(module)
 
     @staticmethod
+    def _activation_state(
+        items: List[BinaryItem], activation_name: str, install_dir: str, link_dir: str
+    ) -> bool:
+        """
+        Return True if the activation item's symlink points to its file in install_dir.
+
+        The activation item is the one whose name or link_name equals activation_name,
+        otherwise the first item.
+        """
+        activation = next(
+            (
+                i
+                for i in items
+                if i.name == activation_name or i.link_name == activation_name
+            ),
+            items[0],
+        )
+        activation_target = os.path.join(install_dir, activation.name)
+        activation_link = os.path.join(link_dir, activation.link_name)
+        return os.path.isfile(activation_target) and _PathOps.is_symlink_to(
+            activation_link, activation_target
+        )
+
+    @staticmethod
     def _parse_mode(mode: Any) -> int:
         """
         Parse a file mode parameter into an int.
@@ -516,19 +546,7 @@ class BinaryDeploy:
         #     f"owner: {owner}, group: {group}, mode: {mode})"
         # )
 
-        activation = next(
-            (
-                i
-                for i in items
-                if i.name == activation_name or i.link_name == activation_name
-            ),
-            items[0],
-        )
-        activation_target = os.path.join(install_dir, activation.name)
-        activation_link = os.path.join(link_dir, activation.link_name)
-        activated = os.path.isfile(activation_target) and _PathOps.is_symlink_to(
-            activation_link, activation_target
-        )
+        activated = self._activation_state(items, activation_name, install_dir, link_dir)
 
         try:
             uid, gid = self._resolve_uid_gid(owner, group)
@@ -651,9 +669,11 @@ class BinaryDeploy:
 
         changed = False
         details: Dict[str, Dict[str, bool]] = {}
+        created_install_dir = False
 
         try:
             if _PathOps.ensure_dir(install_dir):
+                created_install_dir = True
                 changed = True
 
             uid, gid = self._resolve_uid_gid(owner, group)
@@ -690,11 +710,8 @@ class BinaryDeploy:
 
                 st = os.stat(dst)
 
-                if (st.st_mode & 0o7777) != mode_int:
-                    os.chmod(dst, mode_int)
-                    item_changed["perms"] = True
-                    changed = True
-
+                # Ownership first: chown() clears setuid/setgid bits, so the mode
+                # is applied afterwards.
                 if uid is not None or gid is not None:
                     new_uid = uid if uid is not None else st.st_uid
                     new_gid = gid if gid is not None else st.st_gid
@@ -702,6 +719,12 @@ class BinaryDeploy:
                         os.chown(dst, new_uid, new_gid)
                         item_changed["perms"] = True
                         changed = True
+                        st = os.stat(dst)
+
+                if (st.st_mode & 0o7777) != mode_int:
+                    os.chmod(dst, mode_int)
+                    item_changed["perms"] = True
+                    changed = True
 
                 if item.capability:
                     if self._caps.ensure(dst, item.capability):
@@ -715,26 +738,16 @@ class BinaryDeploy:
                 details[item.name] = item_changed
 
         except Exception as exc:
-            if cleanup_on_failure:
+            # Only remove what this run created: an existing install_dir may hold the
+            # active version, removing it would leave the activation symlink dangling.
+            if cleanup_on_failure and created_install_dir:
                 try:
                     _PathOps.safe_rmtree(install_dir)
                 except Exception:
                     pass
             self._module.fail_json(msg=str(exc), exception=repr(exc))
 
-        activation = next(
-            (
-                i
-                for i in items
-                if i.name == activation_name or i.link_name == activation_name
-            ),
-            items[0],
-        )
-        activation_target = os.path.join(install_dir, activation.name)
-        activation_link = os.path.join(link_dir, activation.link_name)
-        activated = os.path.isfile(activation_target) and _PathOps.is_symlink_to(
-            activation_link, activation_target
-        )
+        activated = self._activation_state(items, activation_name, install_dir, link_dir)
 
         self._module.exit_json(
             changed=changed, activated=activated, needs_update=False, details=details

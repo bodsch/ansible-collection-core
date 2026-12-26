@@ -1,7 +1,7 @@
 # python 3 headers, required if submitting to Ansible
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from ansible.errors import AnsibleFilterError
@@ -74,12 +74,12 @@ class FilterModule:
 
         return str(default)
 
-    def _as_dict(self, value: Any) -> dict[str, Any]:
-        """ """
+    def _as_dict(self, value: Any) -> Mapping[str, Any]:
+        """Return O(value) as a mapping; None becomes an empty dict."""
         if value is None:
             return {}
 
-        if isinstance(value, dict):
+        if isinstance(value, Mapping):
             return value
 
         raise AnsibleFilterError(
