@@ -1,0 +1,105 @@
+---
+argument_specs:
+  main:
+    short_description: Install and configure an OpenVPN server and its clients.
+    description:
+      - With O(openvpn_type=server) creates the PKI, C(server.conf) and the client certificates;
+        otherwise only the clients in O(openvpn_mobile_clients) are configured.
+      - O(openvpn_service), O(openvpn_logging), O(openvpn_easyrsa), O(openvpn_certificate),
+        O(openvpn_server) and O(openvpn_push) are merged recursively into the role defaults
+        (C(openvpn_defaults_*) in C(vars/main.yml)); set only the keys you want to change.
+      - See the README for all keys.
+    author:
+      - Bodo Schulz (@bodsch)
+    options:
+      openvpn_directory:
+        description: Configuration directory of OpenVPN.
+        type: str
+        default: /etc/openvpn
+      openvpn_diffie_hellman_keysize:
+        description: Size of the Diffie-Hellman parameters.
+        type: int
+        default: 2048
+      openvpn_mtu:
+        description: Value of C(tun-mtu); an empty value omits it in C(server.conf).
+        type: raw
+        default: 1500
+      openvpn_mssfix:
+        description: Value of C(mssfix); an empty value omits it.
+        type: raw
+        default: 1360
+      openvpn_keepalive:
+        description: C(keepalive) settings with C(interval) and C(timeout) in seconds.
+        type: dict
+      openvpn_type:
+        description:
+          - C(server) configures an OpenVPN server.
+          - Any other value (for example C(client)) only configures the clients in O(openvpn_mobile_clients).
+        type: str
+        default: ""
+      openvpn_service:
+        description: C(state) and C(enabled) of the OpenVPN service.
+        type: dict
+      openvpn_systemd:
+        description:
+          - Systemd settings for the client instances (C(openvpn-client@<name>)), for example
+            C(requires_services); not used for the server.
+        type: dict
+        default: {}
+      openvpn_logging:
+        description: Log settings (C(directory), C(file), C(status), C(verbosity), C(mute), C(append)).
+        type: dict
+        default: {}
+      openvpn_easyrsa:
+        description:
+          - Easy-RSA and PKI settings (key size, expiry, CRL warnings, crypto mode, digest).
+          - With C(crl_warn.expired=true) every run checks whether the CRL is still valid.
+        type: dict
+        default: {}
+      openvpn_certificate:
+        description: Subject fields of the certificates (C(req_country), C(req_org), C(req_cn_ca), ...).
+        type: dict
+        default: {}
+      openvpn_server:
+        description:
+          - Server settings; C(name) is the inventory name of the OpenVPN server host, the client
+            certificates are created there.
+          - Also C(external_ip), C(listen_ip), C(proto), C(port), C(device), C(max_clients),
+            C(interface), C(user), C(group), C(tls_auth) and C(management).
+        type: dict
+      openvpn_persistent_pool:
+        description:
+          - Fixed client addresses; one file per client in C(/etc/openvpn/client/<name>).
+          - Each entry has C(name), C(static_ip) and optionally C(state=absent) to remove it.
+        type: list
+        elements: dict
+        default: []
+      openvpn_mobile_clients:
+        description:
+          - Clients; certificates for all of them are created (or revoked) on the server.
+          - Static clients (C(roadrunner=false)) are configured on the host that lists them,
+            roadrunners (C(roadrunner=true)) get an inline C(.ovpn) file on the server.
+        type: list
+        elements: dict
+        default: []
+      openvpn_config_save_dir:
+        description: Directory on the controller for the C(.ovpn) files of the roadrunners.
+        type: str
+        default: ~/openvpn-configs
+      openvpn_subnet:
+        description:
+          - VPN subnet with C(ip) and C(netmask); both are required for the C(server) line.
+          - Use distinct subnets for every VPN server when client addresses are persisted.
+        type: dict
+        default: {}
+      openvpn_iptables:
+        description:
+          - With C(enabled=true) adds a C(MASQUERADE) rule for O(openvpn_subnet) and sets
+            C(net.ipv4.ip_forward=1).
+        type: dict
+      openvpn_push:
+        description:
+          - Options pushed to the clients, with C(routes), C(dhcp_options.domains),
+            C(dhcp_options.dns) and C(route_gateway).
+        type: dict
+...

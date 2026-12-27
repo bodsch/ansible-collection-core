@@ -1,0 +1,43 @@
+---
+DOCUMENTATION:
+  name: upgrade
+  version_added: "1.0.0"
+  author:
+    - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
+  short_description: Detect an old installation that must be replaced by the versioned layout.
+  description:
+    - Returns C(true) when O(bin_path) exists as a plain file (not a symlink).
+    - Both arguments are registered M(ansible.builtin.stat) results. A result without C(stat)
+      (failed or skipped task) counts as not existing.
+  positional: bin_path
+  options:
+    _input:
+      description:
+        - Registered stat result of the binary when O(bin_path) is not given.
+        - With O(bin_path), the stat result of the installation directory; accepted for compatibility,
+          it does not change the result.
+      type: dict
+      required: true
+    bin_path:
+      description:
+        - Registered stat result of the binary.
+        - Optional since 2.15.0; without it the piped value is taken as the stat result of the binary.
+      type: dict
+
+EXAMPLES: |
+  - name: Stat the binary
+    ansible.builtin.stat:
+      path: /usr/bin/influxd
+    register: stat_binary
+
+  - name: Remove the old, unversioned binary
+    ansible.builtin.file:
+      path: /usr/bin/influxd
+      state: absent
+    when: stat_binary | bodsch.core.upgrade
+    # older form, still valid: stat_install_dir | bodsch.core.upgrade(stat_binary)
+
+RETURN:
+  _value:
+    description: C(true) when the binary is a plain file.
+    type: bool

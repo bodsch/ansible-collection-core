@@ -206,8 +206,11 @@ def blocked_imports(names):
 class FakeModule:
     """Minimal stand-in for AnsibleModule, for testing a module's run() without Ansible."""
 
-    def __init__(self, params, check_mode=False, diff=False):
+    def __init__(self, params, check_mode=False, diff=False, missing_bins=()):
         self.params = params
+        # Programs that are not installed. get_bin_path and run_command treat them like
+        # the real AnsibleModule does, so the code's "tool missing" paths are reachable.
+        self.missing_bins = set(missing_bins)
         self.check_mode = check_mode
         self._diff = diff
         self.fail_args = None
@@ -234,10 +237,18 @@ class FakeModule:
         return changed
 
     def get_bin_path(self, name, required=False, opt_dirs=None):
+        if os.path.basename(name) in self.missing_bins:
+            if required:
+                self.fail_json(msg=f"Failed to find required executable \"{name}\" in paths: /usr/bin")
+            return None
         return f"/usr/bin/{name}"
 
     def run_command(self, cmd, check_rc=False, **kwargs):
         self.commands.append(cmd)
+        if isinstance(cmd, (list, tuple)) and os.path.basename(str(cmd[0])) in self.missing_bins:
+            # The real run_command never returns 127 for a missing program: it catches the
+            # OSError and fails the module itself (handle_exceptions=True).
+            self.fail_json(rc=2, msg=f"[Errno 2] No such file or directory: b'{cmd[0]}'", cmd=" ".join(map(str, cmd)))
         if self.command_results:
             return self.command_results.pop(0)
         return 0, "", ""

@@ -94,7 +94,7 @@ def test_rendered_files_work_in_bash(home):
               functions=[{"name": "greet", "content": 'echo "hi $1"'}])])
     out = subprocess.run(
         ["bash", "-c", f'shopt -s expand_aliases; . "{home}/.bashrc"\nfoo; greet bob'],
-        capture_output=True, text=True, check=True,
+        capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL, timeout=10,
     ).stdout
     assert out == "its\nhi bob\n"
 
@@ -187,7 +187,7 @@ def test_heredoc_in_a_function_works(home):
     body = "cat <<EOF\nhello\nEOF\necho done"
     run([user(functions=[{"name": "greet", "content": body}])])
     out = subprocess.run(["bash", "-c", f". {home / '.bash_functions'}; greet"],
-                         capture_output=True, text=True, check=True).stdout
+                         capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL, timeout=10).stdout
     assert out == "hello\ndone\n"
 
 

@@ -125,3 +125,16 @@ def test_installed_group_is_unchanged(system):
 def test_group_with_missing_members_is_installed(system):
     result = run(name=["gnome"])
     assert result["changed"] is True and result["packages"] == ["gnome"]
+
+
+@pytest.mark.parametrize("state", ["present", "latest", "absent"])
+def test_sync_databases_are_never_refreshed(system, state):
+    """Documented: no --refresh. A refresh without a full upgrade is a partial upgrade,
+    the one thing Arch documents as unsupported: a later install then links against
+    libraries newer than the installed system and breaks it."""
+    run(name=["xsd", "visual-studio-code-bin", "openvpn"], state=state)
+    forbidden = {"--refresh", "-y", "-yy", "--sysupgrade", "-u"}
+    for cmd in system:
+        flags = set(cmd[1:])
+        assert not flags & forbidden, f"{cmd} refreshes or upgrades the system"
+        assert not any(f.startswith("-S") and ("y" in f or "u" in f) for f in flags), cmd

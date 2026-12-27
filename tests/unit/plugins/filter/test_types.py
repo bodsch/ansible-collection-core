@@ -48,3 +48,9 @@ def test_config_bool_passes_other_values_through(value):
 )
 def test_string_to_list(value, expected):
     assert FILTERS["string_to_list"](value) == expected
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_string_to_list_ignores_booleans(value):
+    """A boolean counts as int in Python and became ["True"] / ["False"]; it is not a value to wrap."""
+    assert FILTERS["string_to_list"](value) == []

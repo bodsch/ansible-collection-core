@@ -1,0 +1,28 @@
+---
+DOCUMENTATION:
+  name: type
+  version_added: "1.0.0"
+  author:
+    - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
+  short_description: Return the type name of a value.
+  description:
+    - Returns one of C(string), C(bytes), C(bytearray), C(bool), C(int), C(float), C(list), C(tuple),
+      C(set), C(dict) or C(NoneType).
+    - Ansible wrapper types (unsafe or vaulted text, lazy lists and mappings) are reported as the
+      type they behave like; any other object returns its class name.
+  options:
+    _input:
+      description: Any value.
+      type: raw
+      required: true
+
+EXAMPLES: |
+  - name: Accept a string or a list
+    ansible.builtin.set_fact:
+      users: "{{ [users_raw] if users_raw | bodsch.core.type == 'string' else users_raw }}"
+
+RETURN:
+  _value:
+    description: The type name.
+    type: str
+    sample: string

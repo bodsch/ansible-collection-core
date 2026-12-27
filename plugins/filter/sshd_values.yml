@@ -1,0 +1,27 @@
+---
+DOCUMENTATION:
+  name: sshd_values
+  version_added: "2.4.0"
+  author:
+    - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
+  short_description: Translate snake_case settings into sshd_config keywords.
+  description:
+    - Replaces the keys of a nested data structure with the matching OpenSSH keywords,
+      for example C(permit_root_login) with C(PermitRootLogin) or C(match_users) with C(Match).
+    - Works recursively through dictionaries and lists; unknown keys and all values are kept as they are.
+  options:
+    _input:
+      description: Settings, usually the merged C(sshd_config) of the bodsch.core.sshd role.
+      type: raw
+      required: true
+
+EXAMPLES: |
+  - name: Keywords for the template
+    ansible.builtin.set_fact:
+      sshd_keywords: "{{ {'port': 22, 'permit_root_login': 'no'} | bodsch.core.sshd_values }}"
+    # sshd_keywords == {"Port": 22, "PermitRootLogin": "no"}
+
+RETURN:
+  _value:
+    description: The input with OpenSSH keywords as keys.
+    type: raw

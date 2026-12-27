@@ -361,9 +361,13 @@ class _Caps:
             - _CapsValue("cap_xxx=ep") for set capabilities
             - None if getcap is missing (cannot do idempotent checks)
         """
-        rc, out, err = self._module.run_command(["getcap", path])
-        if rc == 127:
+        # get_bin_path also searches the sbin directories (getcap lives in /usr/sbin or
+        # /sbin); run_command with a missing program would fail the module with a bare
+        # "No such file or directory" and never return here.
+        getcap = self._module.get_bin_path("getcap")
+        if not getcap:
             return None
+        rc, out, err = self._module.run_command([getcap, path])
         if rc != 0:
             msg = (err or "").strip()
             # No capabilities can be signaled via non-zero return with empty output.
@@ -384,7 +388,7 @@ class _Caps:
             True if a change was applied, otherwise False.
 
         Raises:
-            AnsibleModule.fail_json on errors or if getcap is missing.
+            AnsibleModule.fail_json on errors or if getcap or setcap is missing.
         """
         desired_norm = _CapsValue.normalize(desired)
         current = self.get_current(path)
@@ -400,8 +404,17 @@ class _Caps:
         if current.value == desired_norm.value:
             return False
 
+        setcap = self._module.get_bin_path("setcap")
+        if not setcap:
+            self._module.fail_json(
+                msg="setcap is required to set file capabilities",
+                hint="Install libcap tools (e.g. Debian/Ubuntu: 'libcap2-bin')",
+                path=path,
+                desired=desired_norm.value,
+            )
+
         # setcap accepts both '+ep' and '=ep', but we pass canonical '=...'.
-        rc, out, err = self._module.run_command(["setcap", desired_norm.value, path])
+        rc, out, err = self._module.run_command([setcap, desired_norm.value, path])
         if rc != 0:
             msg = (err or out or "").strip() or "setcap failed"
             self._module.fail_json(msg=msg, path=path, capability=desired_norm.value)
@@ -470,7 +483,9 @@ class BinaryDeploy:
         Returns:
             Parsed mode as int.
         """
-        if isinstance(mode, int):
+        if isinstance(mode, int) and not isinstance(mode, bool):
+            # Already the mode (an unquoted YAML 0755 is 493); its decimal string
+            # must not be read as octal again.
             return mode
         s = str(mode).strip()
         return int(s, 8)

@@ -15,9 +15,12 @@ Collection-wide checks (each plugin is one parametrized test case):
 | `plugins/modules/test_docs_contract.py` | DOCUMENTATION/EXAMPLES/RETURN exist and parse; options match the real `argument_spec` (type, required, default, choices, elements, aliases, suboptions); EXAMPLES use the FQCN and only existing options. |
 | `plugins/test_optional_imports.py` | Every plugin imports when optional libraries (jinja2, cryptography, dnspython, dirsync, apt, MySQL drivers, ...) are missing. Target-side plugins may not rely on jinja2 or cryptography; controller-side plugins may, as ansible-core ships them. |
 | `plugins/test_python_compat.py` | Syntax and stdlib usage work on the oldest supported Python (3.10: Debian 12 / Ubuntu 22.04 on the managed node, ansible-core >= 2.17 on the controller). |
-| `plugins/filter/test_filter_loading.py` | Filter files load, export callables, no filter name is defined twice; `plugins/filter/<name>.yml` docs parse and name an existing filter. Empty doc stubs are skipped. |
+| `plugins/filter/test_filter_loading.py` | Filter files load, export callables, no filter name is defined twice; `plugins/filter/<name>.yml` docs parse and name an existing filter. |
 | `plugins/lookup/test_lookup_loading.py` | Lookups provide a `LookupModule` and a DOCUMENTATION with the right name. |
 | `plugins/test_shebangs.py` | Modules have no shebang or exactly `#!/usr/bin/python` (only that one honours `ansible_python_interpreter`); all other plugins have none. No plugin file is executable. |
+| `plugins/action/test_deploy_and_activate.py` | Action plugin with a faked remote: an unquoted YAML `mode` reaches the worker as octal string; `install_dir` is created by the worker (so it cleans up after its own failure); on an exception only an `install_dir` created in this run is removed. |
+| `plugins/filter/test_filter_docs.py` | Every exported filter has ansible-doc documentation (sidecar `<name>.yml` or inline `DOCUMENTATION`); documented options equal the function parameters, `required` exactly when the parameter has no default. |
+| `roles/test_argument_specs.py` | `meta/argument_specs.yml` of every role documents exactly the variables of `defaults/main.yml`, documented defaults match, and the defaults pass the validation. |
 | `plugins/test_version_added.py` | `version_added` of every plugin, option and suboption is a major or minor release (`X.Y.0`), as sanity requires. |
 | `plugins/modules/test_argspec_validation.py` | What the argument specs accept, convert, reject or warn about, run through ansible-core's own `ArgumentSpecValidator` (bash_aliases `users`, sync_directory `arguments`, openvpn_client_certificate `clients`, path options, syslog_cmd `parameters`, the deprecated package_version option). |
 
@@ -33,13 +36,13 @@ Tests for single plugins:
 | `plugins/modules/test_remove_ansible_backups.py` | `remove_ansible_backups` through `main()` on real files: keeps the newest per file, files with the same prefix (`nginx.conf` / `nginx.service`) are separate groups, newest by timestamp not by pid, backups without pid count, `hold=0` and check mode, other files ignored, negative `hold` rejected, missing path. A backup that cannot be removed is reported, the others are removed. `removed` is always a dict; `verbose` is deprecated. |
 | `plugins/modules/test_sync_directory.py` | `sync_directory` fails with an install hint when `dirsync` is missing. With the real `dirsync` (skipped where it is not installed): sync then unchanged, updated and purged files count as changed, include/exclude patterns, `create` for a missing destination, destination modes are kept (no `force` chmod), copy errors fail. Check mode predicts copies, updates and purges with the include/exclude rules. |
 | `plugins/modules/test_syslog_cmd.py` | `syslog_cmd` through `main()` with faked `syslog-ng`: version (3.38, 4.8), syntax ok, syntax error fails with `msg`, `--syntax-only` / `--version` also run in check mode, other parameters rejected, split parameters, not installed. |
-| `plugins/modules/test_yay.py` | `yay` through `main()` with faked pacman/yay (real output formats): present installs only missing, provided names (`sh` by `bash`) count as installed, latest upgrades only requested packages, absent / not installed, install error with `msg`, root rejected before yay runs. Package groups count as installed when all members are. `absent` removes without `--cascade`. |
+| `plugins/modules/test_yay.py` | `yay` through `main()` with faked pacman/yay (real output formats): present installs only missing, provided names (`sh` by `bash`) count as installed, latest upgrades only requested packages, absent / not installed, install error with `msg`, root rejected before yay runs. Package groups count as installed when all members are. `absent` removes without `--cascade`. The sync databases are never refreshed (no `--refresh`, `-Sy`, `--sysupgrade`). |
 | `plugins/modules/test_account_defaults.py` | `account_defaults` end to end against the local passwd/group database: explicit user, fallback to `default_user`, explicit group, missing user (fails by default, `null` uid/gid with `fail_on_missing_user=false`), check mode. |
 | `plugins/modules/test_apt_sources.py` | `apt_sources` through `main()` with the repo file in a temp dir: without `key`, `signed_by`, check mode, `state=absent` (also in check mode), invalid filename, invalid spec fails before a key is fetched. Key handling: `module_utils/test_deb822_repo.py`. `update_cache`: runs once, a failed update restores the previous repo file and is retried on the next run, missing `apt-get` reported, `state=absent` updates too. `dpkg-query -S` diversion lines are skipped; `.asc` keyrings inside a `.deb` are found (`.gpg` preferred). Missing tools are reported via `get_bin_path`. |
 | `plugins/modules/test_aur.py` | `aur`: install from a repository (clone, `git pull` of an existing checkout, `makepkg` arguments), version comparison (same version, pkgrel bump, epoch, upstream without pkgrel), `git clone` error keeps stderr, removal, AUR tarball fallback (install, unchanged run, path traversal blocked, unknown package). Installed VCS packages (`pkgver()`) are not rebuilt. `absent` removes without `--cascade`. |
 | `plugins/modules/test_bash_aliases.py` | `bash_aliases` in a temp home (only `pwd.getpwnam` faked): rendering, second run unchanged, rendered files sourced by a real `bash`, block appended to an existing `.bashrc` keeps its mode, multi-line comments, check mode, backup, `state=absent` (also in check mode), unknown user does not stop the others, `fail_on_error=false`, invalid input. Heredocs in functions work, a symlinked `.bashrc` stays a symlink, a wrong group is corrected. |
 | `plugins/modules/test_check_mode.py` | `check_mode` reports the effective check mode through `main()`; parameters are rejected. |
-| `plugins/modules/test_deploy_and_activate_remote.py` | `deploy_and_activate_remote` through `main()`: deploy into temp dirs (mode, symlink), second run unchanged, check mode returns the plan, `items` required. Logic: `module_utils/test_versioned_deployment.py`. |
+| `plugins/modules/test_deploy_and_activate_remote.py` | `deploy_and_activate_remote` through `main()`: deploy into temp dirs (mode, symlink), second run unchanged, check mode returns the plan, `items` required. Logic: `module_utils/test_versioned_deployment.py`. Unquoted YAML `mode` (int) is applied as mode. |
 | `plugins/modules/test_openvpn_crl.py` | `openvpn_crl`: `state=status` needs `cryptography` and says so; `renew` works without it; status of real CRLs (expiry threshold, revoked certificates), a CRL without `next_update` never expires, a missing CRL is named; `renew` replaces the CRL and keeps the old one when Easy-RSA fails. `renew` only when due (`renew_before_days`, `force`), creates a missing CRL. |
 | `plugins/modules/test_directories.py` | `directories`: `~` and environment variables in `base_path` and `paths[].path` are expanded (argspec `type=path`), second run unchanged; check mode compares the real state (unchanged / mode change predicted / new directory), mode correction and per-path override, unquoted YAML octal modes, invalid mode/owner, file in the way. Symbolic modes (`u=rwx,g=rx,o=`, `g+w`), also for new directories and in check mode. |
 | `plugins/modules/test_easyrsa_module.py` | `easyrsa` through `main()` with `run_command` faked per step: full run then unchanged, default key sizes (CA 4096, DH 2048), explicit sizes, stop at the first failed step, `req_cn_server` required, a new CA needs `req_cn_ca` (an existing one does not), `force` rebuilds the PKI. Named `_module` because `module_utils/test_easyrsa.py` exists (pytest needs unique basenames). Check mode predicts the missing steps (also with `force`, and fails without `req_cn_ca`). |
@@ -62,19 +65,21 @@ Tests for single plugins:
 | `plugins/module_utils/test_dns_lookup.py` | `dns_lookup`: IPv4/IPv6 results, NXDOMAIN and other DNS errors as error results, explicit and system resolvers, behaviour without `dnspython`. Only the resolver transport is faked, with dnspython's own exceptions. |
 | `plugins/module_utils/test_easyrsa.py` | `EasyRSA`: full run and second run in a custom PKI directory (fake easyrsa writes into the PKI like the real one), rc 3 with output on failure, command lines (server request with the server CN), default `ca_keysize` 4096, default PKI without `pki_dir`; `openvpn_crl` renew uses its `pki_dir`. |
 | `plugins/module_utils/test_small_utils.py` | `lists` (`compare_two_lists` incl. debug messages, `find_in_list`), `file` (`create_link` with and without `force`, `remove_file`, `chmod`), `cache_valid`, `module_results.results`, `validate`. |
-| `plugins/module_utils/test_versioned_deployment.py` | `BinaryDeploy`: copy, mode and links, second run unchanged, check mode plan, setuid survives an ownership change, `cleanup_on_failure` removes only an install dir created by the run, missing source; capability normalisation and `getcap` parsing. |
+| `plugins/module_utils/test_versioned_deployment.py` | `BinaryDeploy`: copy, mode and links, second run unchanged, check mode plan, setuid survives an ownership change, `cleanup_on_failure` removes only an install dir created by the run, missing source; capability normalisation and `getcap` parsing. Missing getcap/setcap fail with the install hint. |
 | `plugins/module_utils/test_template.py` | `template`: imports without jinja2, clear error and no file written without it, rendering with it. |
 | `plugins/filter/test_sshd.py` | `merge_lists`: user Host blocks first, remaining defaults after, arguments not changed, empty input (`{}` is the sshd role default), `AnsibleFilterError` for entries without `host`; `sshd_values` key mapping. |
 | `plugins/filter/test_fail2ban_jails.py` | `f2b_merge_jails`: shallow merge by `name`, new jails added, sorted, duplicate names, inputs not changed, `AnsibleFilterError` for invalid input. |
-| `plugins/filter/test_misc_filters.py` | `linked_version` (positional and keyword call), `directory_path`, `hostname` (preference order, any mapping). |
+| `plugins/filter/test_misc_filters.py` | `linked_version` (positional and keyword call, `version` optional), `directory_path`, `hostname` (preference order, any mapping). |
+| `plugins/filter/test_parse_checksum.py` | `parse_checksum` with promu and goreleaser checksum files: the documented call without extension, the architecture is not a prefix match (`amd64` vs `amd64v3`), the OS is case-insensitive, the application starts the file name. |
+| `plugins/filter/test_small_filters.py` | `remove_empty_values` (false and 0 kept, nested, values that become empty kept, input unchanged); `persistent_pool` and `clients_type`. |
 | `plugins/filter/test_mount_fstypes.py` | `fstypes`: fstype list in order, `None` as empty, missing `fstype` names mountpoint and source, `AnsibleFilterError` for invalid input. |
 | `plugins/filter/test_support_tls.py` | `support_tls` / `tls_directory`: complete and incomplete `ssl` sections, files in different directories, invalid input (same contract as in bodsch.certs). |
 | `plugins/filter/test_openvpn_clients.py` | `openvpn_clients`: mobile clients of a host appended, input list not changed, hosts without clients, empty start. |
 | `plugins/filter/test_python.py` | `python_extra_args`: piped list kept, order kept and duplicates removed, `--break-system-packages` from 3.11, arguments not changed, `AnsibleFilterError` for invalid input. |
 | `plugins/filter/test_syslog_ng.py` | `syslog_network_definition`: keys before `ip` kept, `ip` first (positional host in destinations), value types, nested dicts; `verify_syslog_options`: `stats_freq` → `stats.freq` from 4.1, `stats` removed below, input not changed; `get_service`, `log_directories`. |
-| `plugins/filter/test_types.py` | `config_bool`: booleans become `true_as`/`false_as`, other values pass through unchanged; `string_to_list`. |
-| `plugins/filter/test_union_by.py` | `union_by`: defaults kept in order, replace by key, new entries appended, arguments not changed, `AnsibleFilterError` for invalid input. |
-| `plugins/filter/test_verify.py` | `compare_list`; `upgrade` with all stat combinations and with failed/skipped stat results. |
+| `plugins/filter/test_types.py` | `config_bool`: booleans become `true_as`/`false_as`, other values pass through unchanged; `string_to_list` (booleans give `[]`). |
+| `plugins/filter/test_union_by.py` | `union_by`: defaults kept in order, replace by key, new entries appended, arguments not changed, `AnsibleFilterError` for invalid input and duplicate keys. |
+| `plugins/filter/test_verify.py` | `compare_list`; `upgrade` with all stat combinations and with failed/skipped stat results, and with only the binary's stat result. |
 | `plugins/filter/test_dns.py` | `dns_lookup` filter: `AnsibleFilterError` naming the filter (missing `dnspython`, invalid input), system resolvers by default, timeout strings. |
 
 Only plugin files committed to git are tested (`git ls-files`), so a local run sees
@@ -83,8 +88,11 @@ the same files as CI; uncommitted work in progress is left out. Files ending in
 Outside a git checkout every file counts.
 
 `tests/unit/helpers.py` holds the shared pieces: argument_spec capture, doc parsing,
-`blocked_imports()`, `action_doc_module()` / `action_arguments()` for action plugins and a
-`FakeModule` for testing a module's `run()` without Ansible.
+`blocked_imports()`, `action_doc_module()` / `action_arguments()` for action plugins, a
+`FakeModule` for testing a module's `run()` without Ansible, and `deprecations()`.
+`FakeModule(missing_bins=...)` treats programs as not installed the way the real
+`AnsibleModule` does: `get_bin_path(required=True)` fails, and `run_command` fails the
+module with `[Errno 2]` (it never returns rc 127).
 
 ### Known issues
 
@@ -93,8 +101,7 @@ each test file and marked `xfail(strict=True)`. When a plugin gets fixed, its te
 passes unexpectedly and **fails** the run: remove the entry then. Do not add entries
 for new code: fix the code.
 
-Currently listed: `plugins/lookup/file_glob.py` (its DOCUMENTATION is named `fileglob`)
-in `test_lookup_loading.py`.
+Currently listed: none.
 
 ### CI
 

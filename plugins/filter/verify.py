@@ -33,7 +33,7 @@ class FilterModule:
         display.vv(f"return : {result}")
         return result
 
-    def upgrade(self, install_path, bin_path):
+    def upgrade(self, install_path, bin_path=None):
         """
         Return True when O(bin_path) is a plain file (not a symlink), i.e. an old
         installation that has to be replaced by the versioned layout.
@@ -41,9 +41,13 @@ class FilterModule:
         Both arguments are registered ansible.builtin.stat results. A result without
         C(stat) (failed or skipped task) counts as "does not exist".
         O(install_path) is accepted for compatibility; it does not change the result.
+        Without O(bin_path) the piped value is taken as the stat result of the binary
+        (C(stat_binary | bodsch.core.upgrade)).
         """
         display.vv(f"bodsch.core.upgrade({install_path}, {bin_path})")
 
+        if bin_path is None:
+            bin_path = install_path
         bin_stat = (bin_path or {}).get("stat") or {}
         result = bool(bin_stat.get("exists", False) and not bin_stat.get("islnk", False))
 

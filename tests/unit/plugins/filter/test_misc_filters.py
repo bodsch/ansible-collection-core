@@ -96,3 +96,9 @@ def test_hostname_accepts_any_mapping():
 def test_hostname_rejects_non_mappings():
     with pytest.raises(AnsibleFilterError, match="hostname expects"):
         hostname(["a"], "inv")
+
+
+def test_linked_version_without_version():
+    """version has no effect; it can be left out."""
+    data = {"exists": True, "path": "/usr/bin/x", "lnk_source": "/opt/x/1.0/x"}
+    assert linked_version(data, "/opt/x/1.0") is True

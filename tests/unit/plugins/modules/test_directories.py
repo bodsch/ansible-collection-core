@@ -25,6 +25,7 @@ MODULE = "ansible_collections.bodsch.core.plugins.modules.directories"
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("APP_DIR", str(tmp_path / "app"))
+    monkeypatch.chdir(tmp_path)  # an unexpanded "~" must not end up in the checkout
     return tmp_path
 
 

@@ -1,0 +1,35 @@
+---
+argument_specs:
+  main:
+    short_description: Install and configure logrotate.
+    description:
+      - Installs logrotate, writes C(/etc/logrotate.conf) and additional logrotate scripts.
+    author:
+      - Bodo Schulz (@bodsch)
+    options:
+      logrotate_global:
+        description:
+          - Settings of C(/etc/logrotate.conf), merged recursively into the role defaults.
+          - Keys are C(rotate_log), C(rotate_size), C(su_user), C(su_group), C(rotate), C(create),
+            C(dateext), C(compress), C(tabooext) and C(archive_directory) (see the README).
+        type: dict
+      logrotate_conf_dir:
+        description: Directory for the logrotate scripts.
+        type: str
+        default: /etc/logrotate.d
+      logrotate_scripts:
+        description:
+          - Logrotate scripts; each key becomes a file C(<logrotate_conf_dir>/<key>).
+          - Each value accepts C(state), C(path) or C(paths), C(description), C(options) and C(scripts)
+            (see the README).
+        type: dict
+        default: {}
+      logroate_disable_systemd:
+        description:
+          - The variable name is spelled this way.
+          - With C(true), on systemd hosts C(logrotate.timer) is stopped and disabled and logrotate
+            runs from C(/etc/cron.daily/logrotate).
+          - With C(false), the timer is left as it is and does the work.
+        type: bool
+        default: true
+...

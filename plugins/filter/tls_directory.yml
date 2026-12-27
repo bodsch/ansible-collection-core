@@ -1,0 +1,29 @@
+---
+DOCUMENTATION:
+  name: tls_directory
+  version_added: "2.6.0"
+  author:
+    - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
+  short_description: Return the common directory of the TLS files.
+  description:
+    - Returns the directory that holds C(ca_file), C(cert_file) and C(key_file) of the C(ssl) section.
+    - Returns C(None) when one of them is missing, they are in different directories or the input is invalid.
+  options:
+    _input:
+      description: Configuration with an C(ssl) dictionary.
+      type: dict
+      required: true
+
+EXAMPLES: |
+  - name: Directory for the certificates
+    ansible.builtin.file:
+      path: "{{ collabora_config | bodsch.core.tls_directory }}"
+      state: directory
+      mode: "0750"
+    when: collabora_config | bodsch.core.tls_directory
+
+RETURN:
+  _value:
+    description: The common directory, or C(None).
+    type: str
+    sample: /etc/coolwsd

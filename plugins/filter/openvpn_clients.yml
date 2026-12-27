@@ -1,0 +1,33 @@
+---
+DOCUMENTATION:
+  name: openvpn_clients
+  version_added: "2.7.0"
+  author:
+    - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
+  short_description: Collect the OpenVPN mobile clients of a host.
+  description:
+    - Returns the input list plus the C(openvpn_mobile_clients) list of the host given as O(hostvars).
+    - Returns a new list; the input is not changed. Hosts without a client list add nothing.
+  positional: hostvars
+  options:
+    _input:
+      description: Client list collected so far; C(None) or an empty value starts a new list.
+      type: list
+      elements: raw
+      required: true
+    hostvars:
+      description: Variables of one host, usually C(hostvars[item]).
+      type: dict
+      required: true
+
+EXAMPLES: |
+  - name: Collect the mobile clients of all play hosts
+    ansible.builtin.set_fact:
+      openvpn_client_list: "{{ openvpn_client_list | default([]) | bodsch.core.openvpn_clients(hostvars[item]) }}"
+    loop: "{{ ansible_play_hosts }}"
+
+RETURN:
+  _value:
+    description: Input list extended by the host's C(openvpn_mobile_clients).
+    type: list
+    elements: raw

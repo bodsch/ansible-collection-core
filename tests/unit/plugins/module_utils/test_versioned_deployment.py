@@ -200,3 +200,26 @@ def test_check_mode_when_up_to_date(layout):
     run(p)
     result = run(p, check_mode=True)
     assert (result.result["changed"], result.result["needs_update"]) == (False, False)
+
+
+@pytest.mark.parametrize("missing", [{"getcap"}, {"getcap", "setcap"}])
+def test_missing_libcap_tools_fail_with_the_install_hint(tmp_path, missing):
+    """Documented: fail_json "if getcap is missing" with an install hint. The code waited
+    for rc 127, which the real run_command never returns; the user got a bare
+    "[Errno 2] No such file or directory" instead of "install libcap2-bin"."""
+    target = tmp_path / "tool"
+    target.write_text("x")
+    module = DeployModule({}, missing_bins=missing)
+    with pytest.raises(Exit) as exc:
+        vd._Caps(module).ensure(str(target), "cap_net_raw+ep")
+    assert "getcap is required" in exc.value.result["msg"]
+    assert "libcap" in exc.value.result["hint"]
+
+
+def test_missing_setcap_fails_with_the_install_hint(tmp_path):
+    target = tmp_path / "tool"
+    target.write_text("x")
+    module = DeployModule({}, missing_bins={"setcap"})
+    with pytest.raises(Exit) as exc:
+        vd._Caps(module).ensure(str(target), "cap_net_raw+ep")
+    assert "setcap is required" in exc.value.result["msg"]

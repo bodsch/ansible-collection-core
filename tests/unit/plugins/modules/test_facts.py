@@ -36,8 +36,12 @@ def run(facts=None, check_mode=False, **params):
 
 
 def gathered(dirs, name="app"):
-    """What Ansible's setup module gets: the stdout of the executable .fact file, as JSON."""
-    out = subprocess.run([str(dirs / "facts.d" / f"{name}.fact")], capture_output=True, text=True, check=True).stdout
+    """What Ansible's setup module gets: the stdout of the executable .fact file, as JSON.
+
+    stdin is closed and the run has a deadline: a fact file that expands $(...) again
+    could block on input and hang the suite instead of failing this test.
+    """
+    out = subprocess.run([str(dirs / "facts.d" / f"{name}.fact")], capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL, timeout=10).stdout
     return json.loads(out)
 
 

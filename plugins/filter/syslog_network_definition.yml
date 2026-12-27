@@ -1,0 +1,36 @@
+---
+DOCUMENTATION:
+  name: syslog_network_definition
+  version_added: "2.0.0"
+  author:
+    - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
+  short_description: Render a network source or destination as syslog-ng option values.
+  description:
+    - Converts the values of a dictionary into syslog-ng option syntax. Booleans become C((yes)) or
+      C((no)), strings are quoted in parentheses, integers are put in parentheses, lists are joined
+      with commas and nested dictionaries are converted recursively.
+    - The key C(ip) always comes first; for a source it becomes C((<ip>)), for a destination the
+      quoted host C("<ip>") (the positional host argument).
+    - A plain string is returned unchanged; any other input gives an empty dictionary.
+  positional: conf_type
+  options:
+    _input:
+      description: Network definition.
+      type: raw
+      required: true
+    conf_type:
+      description: Whether the definition is a C(source) or a C(destination); only changes how C(ip) is rendered.
+      type: str
+      default: source
+      choices: [source, destination]
+
+EXAMPLES: |
+  - name: Options of a network source
+    ansible.builtin.set_fact:
+      net_source: "{{ {'ip': '0.0.0.0', 'port': 514, 'transport': 'tcp'} | bodsch.core.syslog_network_definition }}"
+    # net_source == {"ip": "(0.0.0.0)", "port": "(514)", "transport": "(\"tcp\")"}
+
+RETURN:
+  _value:
+    description: Dictionary of rendered option values, or the input string.
+    type: raw

@@ -1,0 +1,34 @@
+---
+DOCUMENTATION:
+  name: clients_type
+  version_added: "2.0.0"
+  author:
+    - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
+  short_description: Select OpenVPN clients by type.
+  description:
+    - With O(type=static) returns the clients without C(roadrunner) (or with C(roadrunner=false)).
+    - With O(type=roadrunner) returns the clients with C(roadrunner=true).
+    - Any other O(type) returns an empty list.
+  positional: type
+  options:
+    _input:
+      description: List of OpenVPN client definitions.
+      type: list
+      elements: dict
+      required: true
+    type:
+      description: Client type to select.
+      type: str
+      default: static
+      choices: [static, roadrunner]
+
+EXAMPLES: |
+  - name: Clients that travel
+    ansible.builtin.set_fact:
+      roadrunners: "{{ openvpn_mobile_clients | bodsch.core.clients_type('roadrunner') }}"
+
+RETURN:
+  _value:
+    description: The selected client definitions, unchanged.
+    type: list
+    elements: dict

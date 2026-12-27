@@ -153,6 +153,22 @@ class ActionModule(ActionBase):
         display.vv(f"= result: {remote}")
         return remote
 
+    def _remote_path_exists(
+        self,
+        *,
+        tmp: Optional[str],
+        task_vars: Mapping[str, Any],
+        path: str,
+    ) -> bool:
+        """Return True if ``path`` exists on the remote host."""
+        result = self._execute_module(
+            module_name="ansible.builtin.stat",
+            module_args={"path": path, "get_checksum": False},
+            task_vars=dict(task_vars),
+            tmp=tmp,
+        )
+        return bool((result.get("stat") or {}).get("exists", False))
+
     def _ensure_remote_dir(
         self,
         *,
@@ -296,7 +312,11 @@ class ActionModule(ActionBase):
         install_dir = str(args["install_dir"])
         link_dir = str(args.get("link_dir", "/usr/bin"))
         src_dir = args.get("src_dir")
-        mode = str(args.get("mode", "0755"))
+        mode = args.get("mode", "0755")
+        if isinstance(mode, int) and not isinstance(mode, bool):
+            # An unquoted YAML 0644 is the int 420; str() would give "420", read as 0o420.
+            mode = f"{mode:04o}"
+        mode = str(mode)
         owner = args.get("owner")
         group = args.get("group")
         cleanup_on_failure = bool(args.get("cleanup_on_failure", True))
@@ -352,8 +372,13 @@ class ActionModule(ActionBase):
         stage_dir: Optional[str] = None
         stage_created_by_us = False
 
+        # Only an install_dir created by this run may be removed on failure.
+        install_dir_existed = self._remote_path_exists(tmp=tmp, task_vars=task_vars, path=install_dir)
+
         try:
-            self._ensure_remote_dir(tmp=tmp, task_vars=task_vars, path=install_dir)
+            # install_dir is created by the worker module, not here: then the worker
+            # knows it created the directory and removes it itself when it fails
+            # (cleanup_on_failure); a failed worker run is a result, not an exception.
 
             if remote_src:
                 apply_args = dict(probe_args)
@@ -432,7 +457,7 @@ class ActionModule(ActionBase):
             )
 
         except Exception:
-            if cleanup_on_failure:
+            if cleanup_on_failure and not install_dir_existed:
                 # self._remove_tmp_path(remote_stage_dir)
                 try:
                     self._execute_module(

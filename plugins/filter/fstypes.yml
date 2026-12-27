@@ -1,0 +1,40 @@
+---
+DOCUMENTATION:
+  name: fstypes
+  version_added: "2.0.0"
+  author:
+    - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
+  short_description: List the file system types of mount definitions.
+  description:
+    - Returns the C(fstype) of every entry of a C(mount_devices) list, in order.
+    - Used by the bodsch.core.mount role to install the matching packages.
+  options:
+    _input:
+      description:
+        - List of mount definitions (dictionaries with C(fstype), C(mountpoint), C(source)).
+        - C(None) counts as an empty list.
+      type: list
+      elements: dict
+      required: true
+  notes:
+    - Every entry needs a C(fstype); a missing one fails with the mountpoint and source of the entry.
+
+EXAMPLES: |
+  - name: File system types to support
+    ansible.builtin.set_fact:
+      mount_fstypes: "{{ mount_devices | bodsch.core.fstypes }}"
+    vars:
+      mount_devices:
+        - source: /dev/sdb1
+          mountpoint: /srv
+          fstype: ext4
+        - source: nas:/export
+          mountpoint: /mnt/nas
+          fstype: nfs
+    # mount_fstypes == ["ext4", "nfs"]
+
+RETURN:
+  _value:
+    description: The C(fstype) values, in input order.
+    type: list
+    elements: str

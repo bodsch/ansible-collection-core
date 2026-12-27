@@ -81,8 +81,9 @@ options:
     required: false
   mode:
     description:
-      - File mode for deployed binaries (octal string).
-    type: str
+      - File mode for deployed binaries, as octal string such as C("0755").
+      - An unquoted YAML number such as C(0755) is read by YAML as an octal number and works too.
+    type: raw
     default: "0755"
   cleanup_on_failure:
     description:
@@ -164,7 +165,8 @@ def main() -> None:
             "activation_name": {"type": "str", "required": False},
             "owner": {"type": "str", "required": False},
             "group": {"type": "str", "required": False},
-            "mode": {"type": "str", "default": "0755"},
+            # raw: an unquoted YAML 0640 arrives as int 416; as str it would become "416" (0o416).
+            "mode": {"type": "raw", "default": "0755"},
             "cleanup_on_failure": {"type": "bool", "default": True},
             "check_only": {"type": "bool", "default": False},
         },

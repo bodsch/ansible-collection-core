@@ -1,0 +1,33 @@
+---
+DOCUMENTATION:
+  name: support_tls
+  version_added: "2.6.0"
+  author:
+    - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
+  short_description: Check whether a configuration enables TLS completely.
+  description:
+    - Returns C(true) when the C(ssl) section of the input has C(enabled) and sets C(ca_file),
+      C(cert_file) and C(key_file); otherwise C(false), also for invalid input.
+    - A configuration check only; the files are not looked at.
+  options:
+    _input:
+      description: Configuration with an C(ssl) dictionary.
+      type: dict
+      required: true
+
+EXAMPLES: |
+  - name: Configure TLS only when it is complete
+    ansible.builtin.include_tasks: tls.yml
+    when: collabora_config | bodsch.core.support_tls
+    vars:
+      collabora_config:
+        ssl:
+          enabled: true
+          cert_file: /etc/coolwsd/cert.pem
+          key_file: /etc/coolwsd/key.pem
+          ca_file: /etc/coolwsd/ca-chain.cert.pem
+
+RETURN:
+  _value:
+    description: C(true) when TLS is enabled and all three files are set.
+    type: bool

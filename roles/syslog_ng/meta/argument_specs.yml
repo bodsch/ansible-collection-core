@@ -1,0 +1,56 @@
+---
+argument_specs:
+  main:
+    short_description: Install and configure syslog-ng.
+    description:
+      - Installs and configures a classic syslog-ng service for processing log files away from journald.
+      - O(syslog_options), O(syslog_logs) and O(syslog_sources) are merged into the role defaults
+        in C(vars/main.yml).
+    author:
+      - Bodo Schulz (@bodsch)
+    options:
+      syslog_options:
+        description:
+          - Global syslog-ng options.
+          - C(stats_freq) is moved into C(stats.freq) for syslog-ng 4.1 and later, and C(stats) is
+            dropped for older versions.
+        type: dict
+        default: {}
+      syslog_logs:
+        description:
+          - Additional log destinations; each key creates C(destination d_<key>), C(filter f_<key>)
+            and a C(log) block (see the README for the keys).
+        type: dict
+        default: {}
+      syslog_sources:
+        description:
+          - Additional log sources, keyed by source name; each value is a list of driver definitions.
+        type: dict
+      syslog_message_templates:
+        description:
+          - Own templates for log files, keyed by template name.
+          - The role always creates the template C(tmpl).
+        type: dict
+        default: {}
+      syslog_journald:
+        description:
+          - On systemd hosts, C(config) is written to the C([Journal]) section of
+            C(/etc/systemd/journald.conf) and journald is restarted.
+          - With C(wipe_persistent=true) the directory C(/var/log/journal) is deleted.
+        type: dict
+      syslog_hardened:
+        description: Add filters, destinations and logs for grsecurity and PaX kernel messages.
+        type: bool
+        default: false
+      syslog_systemd_template:
+        description:
+          - Instance name for template units (C(syslog-ng@.service)); used when
+            C(/etc/default/syslog-ng@<syslog_systemd_template>) exists.
+        type: str
+        default: default
+      syslog_includes:
+        description: Additional files added with C(@include) at the end of C(syslog-ng.conf).
+        type: list
+        elements: str
+        default: []
+...

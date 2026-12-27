@@ -85,3 +85,15 @@ def test_arguments_are_not_mutated():
 def test_invalid_input_raises_filter_error(data, defaults):
     with pytest.raises(AnsibleFilterError, match="union_by"):
         union_by(data, defaults)
+
+
+def test_duplicate_keys_in_data_fail():
+    """A second entry with the same key was appended silently next to the replaced default."""
+    data = [{"name": "docker", "version": "6.0"}, {"name": "docker", "version": "7.0"}]
+    with pytest.raises(AnsibleFilterError, match="docker"):
+        union_by(data, [{"name": "docker"}])
+
+
+def test_entries_without_the_key_may_repeat():
+    data = [{"version": "1"}, {"version": "1"}]
+    assert union_by(data, []) == data

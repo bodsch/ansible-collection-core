@@ -56,3 +56,10 @@ def test_check_mode_returns_plan(tmp_path):
 def test_items_are_required(tmp_path):
     result = run_module_main(importlib.import_module(MODULE), {"install_dir": str(tmp_path)})
     assert result.failed and "items" in result.result["msg"]
+
+
+def test_unquoted_yaml_mode(tmp_path):
+    """`mode: 0640` reaches the module as int 416; as type str it became "416" and then 0o416."""
+    result = run(tmp_path, mode=0o640)
+    assert not result.failed, result.result.get("msg")
+    assert stat.S_IMODE(os.stat(tmp_path / "opt" / "1.0" / "tool").st_mode) == 0o640

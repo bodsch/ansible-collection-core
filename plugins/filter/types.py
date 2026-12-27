@@ -28,7 +28,8 @@ class FilterModule:
 
     def var_type(self, value):
         """
-        Liefert kanonische Python-Typnamen: str, int, float, bool, list, tuple, set, dict, NoneType.
+        Liefert Typnamen: string, bytes, bytearray, bool, int, float, list, tuple, set, dict, NoneType.
+        Strings ergeben C(string) (nicht C(str)); Rollen prüfen auf diesen Wert.
         Fällt bei fremden/Wrapper-Typen auf die jeweilige ABC-Kategorie zurück.
         """
         # None
@@ -95,13 +96,14 @@ class FilterModule:
     def string_to_list(self, data):
         """
         Wrap a string or int in a list, return a list unchanged and anything else as [].
+        Booleans count as "anything else" (in Python they are ints, but not values to wrap).
         """
         # display.vv(f"bodsch.core.string_to_list({data})")
 
         result = []
         if isinstance(data, str):
             result.append(data)
-        elif isinstance(data, int):
+        elif isinstance(data, int) and not isinstance(data, bool):
             result.append(str(data))
         elif isinstance(data, list):
             result = data

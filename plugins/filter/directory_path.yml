@@ -1,0 +1,34 @@
+---
+DOCUMENTATION:
+  name: directory_path
+  version_added: "2.14.0"
+  author:
+    - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
+  short_description: Turn a list of paths into path entries for bodsch.core.directories.
+  description:
+    - "Returns one dictionary C({path: <item>}) per item of the input list, in the same order."
+    - The result can be passed as O(bodsch.core.directories#module:paths).
+  options:
+    _input:
+      description: List of directory paths.
+      type: list
+      elements: str
+      required: true
+  notes:
+    - Input that is not a list fails with an error.
+
+EXAMPLES: |
+  - name: Create the data directories
+    bodsch.core.directories:
+      paths: "{{ ['/var/log/nextcloud', '/var/www/nc_data'] | bodsch.core.directory_path }}"
+      owner: www-data
+      mode: "0750"
+
+RETURN:
+  _value:
+    description: One dictionary with the key C(path) per input item.
+    type: list
+    elements: dict
+    sample:
+      - path: /var/log/nextcloud
+      - path: /var/www/nc_data

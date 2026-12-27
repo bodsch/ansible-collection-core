@@ -1,0 +1,46 @@
+---
+DOCUMENTATION:
+  name: hostname
+  version_added: "2.8.0"
+  author:
+    - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
+  short_description: Derive a host identifier from facts with fallbacks.
+  description:
+    - Returns the first non-empty value of the fact keys in O(prefer), then O(inventory_hostname),
+      then O(default).
+    - Useful where C(ansible_facts.hostname) may be missing (facts not gathered, other fact styles).
+  positional: inventory_hostname, prefer, default
+  options:
+    _input:
+      description:
+        - Facts dictionary, usually C(ansible_facts).
+        - C(None) counts as an empty dictionary; any other non-mapping fails with an error.
+      type: dict
+      required: true
+    inventory_hostname:
+      description: Fallback when none of the fact keys is set, usually the magic variable C(inventory_hostname).
+      type: str
+    prefer:
+      description: Fact keys to try in this order.
+      type: list
+      elements: str
+      default: [host, hostname]
+    default:
+      description: Returned when neither a fact nor O(inventory_hostname) is available.
+      type: str
+      default: ""
+
+EXAMPLES: |
+  - name: Stable name for this host
+    ansible.builtin.set_fact:
+      host_id: "{{ ansible_facts | default({}) | bodsch.core.hostname(inventory_hostname) }}"
+
+  - name: Prefer the FQDN fact
+    ansible.builtin.set_fact:
+      host_id: "{{ ansible_facts | bodsch.core.hostname(inventory_hostname, prefer=['fqdn', 'hostname']) }}"
+
+RETURN:
+  _value:
+    description: The resolved host identifier.
+    type: str
+    sample: web01

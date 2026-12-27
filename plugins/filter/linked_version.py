@@ -17,7 +17,7 @@ class FilterModule:
             "linked_version": self.linked_version,
         }
 
-    def linked_version(self, data: dict, install_path: str, version: str):
+    def linked_version(self, data: dict, install_path: str, version: str | None = None):
         """
         check for linked version in `install_path`
 

@@ -61,3 +61,14 @@ def test_upgrade_with_a_failed_stat_counts_as_missing(failed):
     """A failed or skipped stat has no 'stat' key; it used to raise AttributeError."""
     assert upgrade(failed, BINARY) is True
     assert upgrade(DIRECTORY, failed) is False
+
+
+@pytest.mark.parametrize("bin_stat, expected", [
+    ({"stat": {"exists": True, "islnk": False}}, True),
+    ({"stat": {"exists": True, "islnk": True}}, False),
+    ({"stat": {"exists": False}}, False),
+    ({"skipped": True}, False),
+])
+def test_upgrade_with_only_the_binary(bin_stat, expected):
+    """The piped install_path result had no effect; the binary result alone is enough now."""
+    assert FILTERS["upgrade"](bin_stat) is expected

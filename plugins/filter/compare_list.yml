@@ -1,0 +1,32 @@
+---
+DOCUMENTATION:
+  name: compare_list
+  version_added: "1.0.0"
+  author:
+    - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
+  short_description: Return the items of a list that are also in another list.
+  description:
+    - Returns the items of the input that occur in O(compare_to_list), in the order of the input.
+  positional: compare_to_list
+  options:
+    _input:
+      description: List to filter.
+      type: list
+      elements: raw
+      required: true
+    compare_to_list:
+      description: Allowed items.
+      type: list
+      elements: raw
+      required: true
+
+EXAMPLES: |
+  - name: Only the modules this host offers
+    ansible.builtin.set_fact:
+      enabled_modules: "{{ wanted_modules | bodsch.core.compare_list(available_modules) }}"
+
+RETURN:
+  _value:
+    description: Items of the input that are in O(compare_to_list).
+    type: list
+    elements: raw

@@ -160,6 +160,7 @@ def test_absent_updates_the_cache(tmp_path, apt_get):
 def test_dest_and_signed_by_expand_home(tmp_path, monkeypatch):
     """dest and signed_by were str: "~" stayed literal (a directory named "~" in the cwd)."""
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)  # an unexpanded "~" must not end up in the checkout
     result = run(tmp_path, dest="~/example.sources", signed_by="~/key.gpg")
     assert not result.failed, result.result.get("msg")
     assert f"Signed-By: {tmp_path}/key.gpg\n" in (tmp_path / "example.sources").read_text()

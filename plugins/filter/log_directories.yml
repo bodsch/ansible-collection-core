@@ -1,0 +1,40 @@
+---
+DOCUMENTATION:
+  name: log_directories
+  version_added: "2.0.0"
+  author:
+    - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
+  short_description: List the log directories of syslog-ng destinations.
+  description:
+    - Reads the C(file_name) of every entry of the input and keeps the directory part of the names
+      that contain a syslog-ng macro (C(/$...)), for example C(hosts) from C(hosts/$HOST/messages.log).
+    - Each directory is joined to O(base_directory); duplicates are removed.
+    - File names without a macro add nothing.
+  positional: base_directory
+  options:
+    _input:
+      description: Log definitions keyed by name, each a dictionary with an optional C(file_name).
+      type: dict
+      required: true
+    base_directory:
+      description: Directory the file names are relative to, for example C(/var/log).
+      type: str
+      required: true
+
+EXAMPLES: |
+  - name: Directories to create for templated log files
+    ansible.builtin.set_fact:
+      syslog_dirs: "{{ syslog_logs | bodsch.core.log_directories('/var/log') }}"
+    vars:
+      syslog_logs:
+        remote:
+          file_name: "hosts/$HOST/messages.log"
+        kernel:
+          file_name: kern.log
+    # syslog_dirs == ["/var/log/hosts"]
+
+RETURN:
+  _value:
+    description: Absolute directories, sorted by file name, without duplicates.
+    type: list
+    elements: str

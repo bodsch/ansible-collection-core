@@ -25,6 +25,7 @@ class FilterModule:
         The defaults keep their order. An entry of ``data`` whose ``union_by`` value
         matches a default replaces that default completely. Entries of ``data``
         without a matching default (or without the key) are appended in their order.
+        A key value that occurs more than once in ``data`` fails.
         Neither argument is changed.
 
         Example::
@@ -41,10 +42,14 @@ class FilterModule:
         appended = []
         for entry in data:
             key = entry.get(union_by)
-            if key is not None and key not in overrides:
-                overrides[key] = entry
-            else:
+            if key is None:
                 appended.append(entry)
+            elif key in overrides:
+                raise AnsibleFilterError(
+                    f"union_by: '{union_by}' value {key!r} occurs more than once in 'data'"
+                )
+            else:
+                overrides[key] = entry
 
         result = []
         used = set()

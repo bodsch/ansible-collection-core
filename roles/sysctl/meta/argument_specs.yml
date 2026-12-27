@@ -1,0 +1,26 @@
+---
+argument_specs:
+  main:
+    short_description: Configure sysctl settings.
+    description:
+      - Writes one file C(<sysctl_directory>/<name>.conf) per entry of O(sysctl_rules) and
+        optionally loads the settings.
+    author:
+      - Bodo Schulz (@bodsch)
+    options:
+      sysctl_directory:
+        description: Directory for the rule files.
+        type: str
+        default: /etc/sysctl.d
+      sysctl_rules:
+        description:
+          - Rule files, each a mapping with C(name) and C(rules) (a mapping of sysctl key and value).
+          - Files of entries that are removed from the list stay on the host.
+        type: list
+        elements: dict
+        default: []
+      sysctl_reload:
+        description: Load the changed settings with C(sysctl --load) (errors are ignored).
+        type: bool
+        default: true
+...
