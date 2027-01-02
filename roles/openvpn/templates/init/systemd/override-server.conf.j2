@@ -1,0 +1,10 @@
+#jinja2: trim_blocks: True, lstrip_blocks: True
+# {{ ansible_managed }}
+
+[Service]
+
+PermissionsStartOnly    = true
+
+CapabilityBoundingSet   = CAP_IPC_LOCK CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_SETGID CAP_SETUID CAP_SETPCAP CAP_SYS_CHROOT CAP_DAC_OVERRIDE CAP_SYS_NICE CAP_AUDIT_WRITE CAP_CHOWN
+
+ExecStartPre            = /usr/bin/install --directory --owner {{ openvpn_owner }} --group {{ openvpn_server.management.client_group }} --mode 0750 {{ openvpn_server.management.socket | dirname }}
