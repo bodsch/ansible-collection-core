@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python
 # -*- coding: utf-8 -*-
 
 # (c) 2024-2026, Bodo Schulz <bodo@boone-schulz.de>
@@ -20,13 +20,14 @@ import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from ansible.module_utils.basic import AnsibleModule
+from ansible_collections.bodsch.core.plugins.module_utils.module_results import finish
 
 # ---------------------------------------------------------------------------------------
 
 DOCUMENTATION = r"""
 ---
 module: syslog_cmd
-version_added: "1.1.3"
+version_added: "2.0.0"
 short_description: Run syslog-ng with arbitrary command-line parameters.
 author:
   - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
@@ -51,10 +52,22 @@ options:
     elements: str
     required: true
 
+attributes:
+  check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
+    support: full
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: posix
+
 notes:
-  - The module supports check mode.
-  - In check mode, supported operations are simulated and no external command
-    is executed.
+  - Only C(--version) and C(--syntax-only) are supported; other parameter lists fail.
+  - Both commands only read, so they are also executed in check mode.
+  - The module never reports a change.
 """
 
 EXAMPLES = r"""
@@ -70,25 +83,19 @@ EXAMPLES = r"""
       - --version
   register: _syslog_version
 
-- name: Run syslog-ng with custom parameters
-  bodsch.core.syslog_cmd:
-    parameters:
-      - --control
-      - show-config
-  register: _syslog_custom_cmd
-
-- name: Simulate syntax check in check mode
+- name: Validate another configuration file, also in check mode
   bodsch.core.syslog_cmd:
     parameters:
       - --syntax-only
+      - --cfgfile /etc/syslog-ng/syslog-ng.conf.new
   check_mode: true
 """
 
 RETURN = r"""
 rc:
   description:
-    - Return code from the C(syslog-ng) command or the simulated result.
-  returned: when a supported action was executed or simulated
+    - Return code from the C(syslog-ng) command.
+  returned: always
   type: int
   sample: 0
 
@@ -102,17 +109,16 @@ failed:
 args:
   description:
     - Full command list used to invoke C(syslog-ng).
-    - Will be C(None) in check mode.
-  returned: when a supported action was executed or simulated
+  returned: when C(syslog-ng) was executed
   type: list
   elements: str
 
 version:
   description:
-    - Detected C(syslog-ng) version string.
+    - Detected C(syslog-ng) version (major.minor, as used in C(@version)).
   returned: when C(--version) is present in I(parameters)
   type: str
-  sample: "4.8.1"
+  sample: "4.8"
 
 msg:
   description:
@@ -132,13 +138,6 @@ stderr:
     - Standard error from the C(syslog-ng) command.
   returned: when available
   type: str
-
-ansible_module_results:
-  description:
-    - Internal fallback result marker used when no supported action was processed.
-  returned: when no supported parameters were processed
-  type: str
-  sample: "failed"
 """
 
 # ---------------------------------------------------------------------------------------
@@ -179,17 +178,12 @@ class SyslogNgCmd(object):
 
         The method supports two primary operations:
         version detection via C(--version) and syntax validation via
-        C(--syntax-only). Unsupported parameter combinations fall back to the
-        legacy failure result.
+        C(--syntax-only). Both only read and also run in check mode; other
+        parameter lists fail with a message.
 
         Returns:
             dict: Normalized Ansible module result.
         """
-        result: Dict[str, Any] = {
-            "failed": True,
-            "ansible_module_results": "failed",
-        }
-
         parameter_list = self._flatten_parameter()
 
         self.module.debug(f"-> {parameter_list}")
@@ -201,27 +195,14 @@ class SyslogNgCmd(object):
                 "msg": "no parameters provided",
             }
 
-        if self.module.check_mode:
-            self.module.debug("In check mode.")
-
-            if "--version" in parameter_list:
-                return {
-                    "rc": 0,
-                    "failed": False,
-                    "args": None,
-                    "version": "unknown",
-                    "msg": "version detection skipped in check mode",
-                }
-
-            if "--syntax-only" in parameter_list:
-                return {
-                    "rc": 0,
-                    "failed": False,
-                    "args": None,
-                    "msg": "syntax okay",
-                    "stdout": "In check mode.",
-                    "stderr": "",
-                }
+        # --version and --syntax-only only read: they also run in check mode
+        # (the syslog_ng role validates its config in a handler with check_mode: true).
+        if "--version" not in parameter_list and "--syntax-only" not in parameter_list:
+            return {
+                "rc": 1,
+                "failed": True,
+                "msg": "parameters must contain --version or --syntax-only.",
+            }
 
         if not self._syslog_ng_bin:
             return {
@@ -269,15 +250,18 @@ class SyslogNgCmd(object):
                     "stderr": err,
                 }
 
+            details = (err or out).strip()
             return {
                 "rc": rc,
                 "failed": True,
                 "args": args,
+                "msg": f"syslog-ng configuration check failed: {details}" if details
+                else f"syslog-ng configuration check failed (rc={rc}).",
                 "stdout": out,
                 "stderr": err,
             }
 
-        return result
+        return {"rc": 1, "failed": True, "msg": "unsupported parameters"}
 
     def _exec(self, args: Sequence[str]) -> Tuple[int, str, str]:
         """
@@ -361,7 +345,7 @@ def main() -> None:
     """
     module = AnsibleModule(
         argument_spec=dict(
-            parameters=dict(required=True, type="list"),
+            parameters=dict(required=True, type="list", elements="str"),
         ),
         supports_check_mode=True,
     )
@@ -369,7 +353,7 @@ def main() -> None:
     module_wrapper = SyslogNgCmd(module)
     result = module_wrapper.run()
 
-    module.exit_json(**result)
+    finish(module, result)
 
 
 # import module snippets

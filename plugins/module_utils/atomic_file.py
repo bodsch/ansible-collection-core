@@ -69,12 +69,18 @@ class AtomicFileWriter:
         """
         Create and return the staged temporary file.
 
+        Missing parent directories are created (with default ownership and
+        mode); callers that need specific ownership create them first.
+
+        The staged file gets the permission bits of an existing destination, or
+        ``0o666 & ~umask`` for a new one (what ``open()`` would create).
+        A different mode can be set on the staged file inside the block, e.g.
+        ``os.fchmod(fh.fileno(), 0o640)``; that takes precedence.
+
         Returns:
             The opened temporary file object.
 
         Raises:
-            FileNotFoundError:
-                If the target directory does not exist.
             NotADirectoryError:
                 If the parent path is not a directory.
             PermissionError:
@@ -96,6 +102,16 @@ class AtomicFileWriter:
 
         self._file_handle = NamedTemporaryFile(**kwargs)
         self._temp_name = self._file_handle.name
+
+        try:
+            # NamedTemporaryFile creates 0600, which would end up on the destination
+            os.fchmod(self._file_handle.fileno(), self._target_mode())
+        except BaseException:
+            self._file_handle.close()
+            self._safe_unlink(self._temp_name)
+            self._file_handle = None
+            self._temp_name = None
+            raise
 
         return self._file_handle
 
@@ -132,7 +148,12 @@ class AtomicFileWriter:
                 and cleanup_error is None
                 and self._temp_name is not None
             ):
-                os.replace(self._temp_name, self.destination)
+                try:
+                    os.replace(self._temp_name, self.destination)
+                except BaseException:
+                    # e.g. destination is a directory: do not leave the staging file behind
+                    self._safe_unlink(self._temp_name)
+                    raise
                 self._fsync_parent_directory()
             elif self._temp_name is not None:
                 self._safe_unlink(self._temp_name)
@@ -145,6 +166,21 @@ class AtomicFileWriter:
             raise cleanup_error
 
         return False
+
+    def _target_mode(self) -> int:
+        """
+        Permission bits for the staged file.
+
+        Returns:
+            The mode of the existing destination, or ``0o666`` minus the
+            current umask for a new file.
+        """
+        try:
+            return os.stat(self.destination).st_mode & 0o7777
+        except FileNotFoundError:
+            umask = os.umask(0)
+            os.umask(umask)
+            return 0o666 & ~umask
 
     def _fsync_parent_directory(self) -> None:
         """

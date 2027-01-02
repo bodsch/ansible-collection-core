@@ -1,8 +1,8 @@
-#!/usr/bin/python3
-
 # (c) 2020-2023, Bodo Schulz <bodo@boone-schulz.de>
 # Apache-2.0 (see LICENSE or https://opensource.org/license/apache-2-0)
 # SPDX-License-Identifier: Apache-2.0
+
+# unused ..
 
 from __future__ import annotations
 
@@ -27,18 +27,23 @@ description:
     artifacts) and returns the hex checksum that matches the given application,
     operating system, architecture, and file extension.
   - Each line in the input list is expected to follow the format
-    C(<hex_checksum>  <filename>) (two spaces between checksum and filename).
-  - The filter uses a regex to locate the matching entry and returns only the
-    hex digest portion.
+    C(<hex_checksum>  <filename>) (whitespace between checksum and filename; a leading
+    C(*) for binary mode is accepted).
+  - The file name must contain O(application) followed by C(-) or C(_), later
+    C(<os>-<arch>) or C(<os>_<arch>). The application starts the file name (after an
+    optional directory), and the architecture must end at a separator, so C(amd64) does not match
+    C(amd64v3) and C(arm) does not match C(arm64).
+  - The first matching line wins; only the hex digest is returned.
 
 notes:
   - The filter is exposed as C(parse_checksum).
   - If no matching line is found, an C(AnsibleFilterError) is raised.
 
+positional: application, os, arch, file_extension
 options:
-  data:
+  _input:
     description:
-      - List of checksum lines to search through.
+      - List of checksum lines to search through (the piped value).
     type: list
     elements: str
     required: true
@@ -50,7 +55,7 @@ options:
   os:
     description:
       - Target operating system (e.g. C(linux), C(darwin)).
-      - The value is compared case-insensitively.
+      - Compared case-insensitively with the file name (C(linux) matches C(Linux)).
     type: str
     required: true
   arch:
@@ -60,8 +65,8 @@ options:
     required: true
   file_extension:
     description:
-      - Expected file extension of the artifact.
-      - If omitted, the extension is not considered during matching.
+      - Expected file extension of the artifact, without the leading dot (for example C(tar.gz)).
+      - If omitted, any extension (or none) is accepted.
     type: str
     required: false
 """
@@ -144,15 +149,16 @@ class FilterModule:
         os_escaped = re.escape(os_lower)
         arch_escaped = re.escape(arch)
 
+        # The application starts the file name, after an optional directory (so "exporter"
+        # does not match "node_exporter-..."); the OS is matched case-insensitively (goreleaser writes
+        # "Linux"); the architecture must end at a separator, so "amd64" does not match
+        # "amd64v3" and "arm" does not match "arm64".
+        prefix = rf"^(?P<checksum>[0-9a-fA-F]+)\s+\*?(?:\S*/)?{app_escaped}[-_]\S*(?i:{os_escaped})[-_]{arch_escaped}"
         if file_extension:
             ext_escaped = re.escape(file_extension)
-            pattern = re.compile(
-                rf"^(?P<checksum>[0-9a-fA-F]+)\s+.*{app_escaped}[-_].*{os_escaped}[-_]{arch_escaped}.*\.{ext_escaped}$"
-            )
+            pattern = re.compile(rf"{prefix}(?:[-_]\S*)?\.{ext_escaped}$")
         else:
-            pattern = re.compile(
-                rf"^(?P<checksum>[0-9a-fA-F]+)\s+.*{app_escaped}[-_].*{os_escaped}[-_]{arch_escaped}$"
-            )
+            pattern = re.compile(rf"{prefix}(?:[._-]\S*)?$")
 
         display.vvv(f"  pattern: {pattern.pattern}")
         display.vvv(f"  os: {os_lower}")

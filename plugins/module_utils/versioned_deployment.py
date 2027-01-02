@@ -1,5 +1,11 @@
+# -*- coding: utf-8 -*-
+
+# (c) 2026, Bodo Schulz <bodo@boone-schulz.de>
+# Apache-2.0 (see LICENSE or https://opensource.org/license/apache-2-0)
+# SPDX-License-Identifier: Apache-2.0
+
 """
-binary_deploy_impl.py
+versioned_deployment.py
 
 Idempotent deployment helper for versioned binaries with activation symlinks.
 
@@ -281,7 +287,7 @@ class _CapsValue:
                 entries.append(p)
                 continue
 
-            cap_name, _, flags = m.group(1), m.group(2), m.group(3)
+            cap_name, flags = m.group(1), m.group(3)
             flags_norm = "".join(sorted(flags))
             # Canonical operator is '=' (getcap output style).
             entries.append(f"{cap_name}={flags_norm}")
@@ -355,9 +361,13 @@ class _Caps:
             - _CapsValue("cap_xxx=ep") for set capabilities
             - None if getcap is missing (cannot do idempotent checks)
         """
-        rc, out, err = self._module.run_command(["getcap", path])
-        if rc == 127:
+        # get_bin_path also searches the sbin directories (getcap lives in /usr/sbin or
+        # /sbin); run_command with a missing program would fail the module with a bare
+        # "No such file or directory" and never return here.
+        getcap = self._module.get_bin_path("getcap")
+        if not getcap:
             return None
+        rc, out, err = self._module.run_command([getcap, path])
         if rc != 0:
             msg = (err or "").strip()
             # No capabilities can be signaled via non-zero return with empty output.
@@ -378,7 +388,7 @@ class _Caps:
             True if a change was applied, otherwise False.
 
         Raises:
-            AnsibleModule.fail_json on errors or if getcap is missing.
+            AnsibleModule.fail_json on errors or if getcap or setcap is missing.
         """
         desired_norm = _CapsValue.normalize(desired)
         current = self.get_current(path)
@@ -394,8 +404,17 @@ class _Caps:
         if current.value == desired_norm.value:
             return False
 
+        setcap = self._module.get_bin_path("setcap")
+        if not setcap:
+            self._module.fail_json(
+                msg="setcap is required to set file capabilities",
+                hint="Install libcap tools (e.g. Debian/Ubuntu: 'libcap2-bin')",
+                path=path,
+                desired=desired_norm.value,
+            )
+
         # setcap accepts both '+ep' and '=ep', but we pass canonical '=...'.
-        rc, out, err = self._module.run_command(["setcap", desired_norm.value, path])
+        rc, out, err = self._module.run_command([setcap, desired_norm.value, path])
         if rc != 0:
             msg = (err or out or "").strip() or "setcap failed"
             self._module.fail_json(msg=msg, path=path, capability=desired_norm.value)
@@ -430,6 +449,30 @@ class BinaryDeploy:
         self._caps = _Caps(module)
 
     @staticmethod
+    def _activation_state(
+        items: List[BinaryItem], activation_name: str, install_dir: str, link_dir: str
+    ) -> bool:
+        """
+        Return True if the activation item's symlink points to its file in install_dir.
+
+        The activation item is the one whose name or link_name equals activation_name,
+        otherwise the first item.
+        """
+        activation = next(
+            (
+                i
+                for i in items
+                if i.name == activation_name or i.link_name == activation_name
+            ),
+            items[0],
+        )
+        activation_target = os.path.join(install_dir, activation.name)
+        activation_link = os.path.join(link_dir, activation.link_name)
+        return os.path.isfile(activation_target) and _PathOps.is_symlink_to(
+            activation_link, activation_target
+        )
+
+    @staticmethod
     def _parse_mode(mode: Any) -> int:
         """
         Parse a file mode parameter into an int.
@@ -440,7 +483,9 @@ class BinaryDeploy:
         Returns:
             Parsed mode as int.
         """
-        if isinstance(mode, int):
+        if isinstance(mode, int) and not isinstance(mode, bool):
+            # Already the mode (an unquoted YAML 0755 is 493); its decimal string
+            # must not be read as octal again.
             return mode
         s = str(mode).strip()
         return int(s, 8)
@@ -516,19 +561,7 @@ class BinaryDeploy:
         #     f"owner: {owner}, group: {group}, mode: {mode})"
         # )
 
-        activation = next(
-            (
-                i
-                for i in items
-                if i.name == activation_name or i.link_name == activation_name
-            ),
-            items[0],
-        )
-        activation_target = os.path.join(install_dir, activation.name)
-        activation_link = os.path.join(link_dir, activation.link_name)
-        activated = os.path.isfile(activation_target) and _PathOps.is_symlink_to(
-            activation_link, activation_target
-        )
+        activated = self._activation_state(items, activation_name, install_dir, link_dir)
 
         try:
             uid, gid = self._resolve_uid_gid(owner, group)
@@ -645,15 +678,20 @@ class BinaryDeploy:
         )
 
         if check_only:
+            # Ansible's check mode predicts the change; an explicit check_only probe
+            # (used by the action plugin) reports changed=false.
+            predicted = bool(needs_update) and bool(self._module.check_mode) and not p["check_only"]
             self._module.exit_json(
-                changed=False, activated=activated, needs_update=needs_update, plan=plan
+                changed=predicted, activated=activated, needs_update=needs_update, plan=plan
             )
 
         changed = False
         details: Dict[str, Dict[str, bool]] = {}
+        created_install_dir = False
 
         try:
             if _PathOps.ensure_dir(install_dir):
+                created_install_dir = True
                 changed = True
 
             uid, gid = self._resolve_uid_gid(owner, group)
@@ -690,11 +728,8 @@ class BinaryDeploy:
 
                 st = os.stat(dst)
 
-                if (st.st_mode & 0o7777) != mode_int:
-                    os.chmod(dst, mode_int)
-                    item_changed["perms"] = True
-                    changed = True
-
+                # Ownership first: chown() clears setuid/setgid bits, so the mode
+                # is applied afterwards.
                 if uid is not None or gid is not None:
                     new_uid = uid if uid is not None else st.st_uid
                     new_gid = gid if gid is not None else st.st_gid
@@ -702,6 +737,12 @@ class BinaryDeploy:
                         os.chown(dst, new_uid, new_gid)
                         item_changed["perms"] = True
                         changed = True
+                        st = os.stat(dst)
+
+                if (st.st_mode & 0o7777) != mode_int:
+                    os.chmod(dst, mode_int)
+                    item_changed["perms"] = True
+                    changed = True
 
                 if item.capability:
                     if self._caps.ensure(dst, item.capability):
@@ -715,26 +756,16 @@ class BinaryDeploy:
                 details[item.name] = item_changed
 
         except Exception as exc:
-            if cleanup_on_failure:
+            # Only remove what this run created: an existing install_dir may hold the
+            # active version, removing it would leave the activation symlink dangling.
+            if cleanup_on_failure and created_install_dir:
                 try:
                     _PathOps.safe_rmtree(install_dir)
                 except Exception:
                     pass
             self._module.fail_json(msg=str(exc), exception=repr(exc))
 
-        activation = next(
-            (
-                i
-                for i in items
-                if i.name == activation_name or i.link_name == activation_name
-            ),
-            items[0],
-        )
-        activation_target = os.path.join(install_dir, activation.name)
-        activation_link = os.path.join(link_dir, activation.link_name)
-        activated = os.path.isfile(activation_target) and _PathOps.is_symlink_to(
-            activation_link, activation_target
-        )
+        activated = self._activation_state(items, activation_name, install_dir, link_dir)
 
         self._module.exit_json(
             changed=changed, activated=activated, needs_update=False, details=details

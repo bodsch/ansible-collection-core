@@ -1,4 +1,3 @@
-#!/usr/bin/python3
 # -*- coding: utf-8 -*-
 
 # (c) 2020-2023, Bodo Schulz <bodo@boone-schulz.de>
@@ -7,7 +6,7 @@
 
 
 def find_in_list(list, value):
-    """ """
+    """Return the first dict in O(list) that has the key O(value), or None."""
     for entry in list:
         for k, v in entry.items():
             if k == value:
@@ -29,7 +28,7 @@ def compare_two_lists(list1: list, list2: list, debug=False):
 
     changed = not (len(diff) == 0)
     if debug:
-        if not changed:
+        if changed:
             debug_msg.append(f"There are {len(diff)} differences:")
             debug_msg.append(f"  {diff[:5]}")
 

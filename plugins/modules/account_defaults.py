@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python
 # -*- coding: utf-8 -*-
 
 # (c) 2026, Bodo Schulz <bodo@boone-schulz.de>
@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
 from ansible.module_utils.basic import AnsibleModule
+from ansible_collections.bodsch.core.plugins.module_utils.module_results import finish
 
 # ---------------------------------------------------------------------------------------
 
@@ -60,6 +61,18 @@ options:
     type: bool
     default: true
 
+attributes:
+  check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
+    support: full
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: posix
+
 notes:
   - The module uses Python's C(pwd) and C(grp) standard library modules.
   - The module is intended for Unix-like targets.
@@ -67,20 +80,20 @@ notes:
 
 EXAMPLES = r"""
 - name: Resolve account data from explicit user
-  account_defaults:
+  bodsch.core.account_defaults:
     user: "www-data"
 
 - name: Resolve account data from fallback user
-  account_defaults:
+  bodsch.core.account_defaults:
     default_user: "nginx"
 
 - name: Use explicit group and skip primary group detection
-  account_defaults:
+  bodsch.core.account_defaults:
     user: "php-fpm"
     group: "web"
 
 - name: Do not fail on missing user
-  account_defaults:
+  bodsch.core.account_defaults:
     user: "unknown-user"
     fail_on_missing_user: false
   register: account_result
@@ -105,14 +118,18 @@ group:
   sample: "www-data"
 
 uid:
-  description: Numeric user ID of the resolved user.
-  returned: when user exists
+  description:
+    - Numeric user ID of the resolved user.
+    - C(null) if the user does not exist (only with O(fail_on_missing_user=false)).
+  returned: always
   type: int
   sample: 33
 
 gid:
-  description: Numeric primary group ID of the resolved user.
-  returned: when user exists
+  description:
+    - Numeric primary group ID of the resolved user.
+    - C(null) if the user does not exist (only with O(fail_on_missing_user=false)).
+  returned: always
   type: int
   sample: 33
 
@@ -382,7 +399,7 @@ def main() -> None:
     result = resolver.run()
 
     # module.log(msg=f"= result: {result}")
-    module.exit_json(**result)
+    finish(module, result)
 
 
 if __name__ == "__main__":

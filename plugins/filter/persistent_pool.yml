@@ -1,0 +1,37 @@
+---
+DOCUMENTATION:
+  name: persistent_pool
+  version_added: "2.0.0"
+  author:
+    - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
+  short_description: Select the OpenVPN clients with a static IP address.
+  description:
+    - Returns C(name), C(state) and C(static_ip) of every client that has a C(static_ip).
+    - C(state) defaults to C(present) when the client does not set it.
+  options:
+    _input:
+      description: List of OpenVPN client definitions.
+      type: list
+      elements: dict
+      required: true
+
+EXAMPLES: |
+  - name: Clients for the persistent IP pool
+    ansible.builtin.set_fact:
+      openvpn_pool: "{{ openvpn_mobile_clients | bodsch.core.persistent_pool }}"
+    vars:
+      openvpn_mobile_clients:
+        - name: alice
+          static_ip: 10.8.3.10
+        - name: bob
+    # openvpn_pool == [{"name": "alice", "state": "present", "static_ip": "10.8.3.10"}]
+
+RETURN:
+  _value:
+    description: One dictionary per client with a static IP address.
+    type: list
+    elements: dict
+    sample:
+      - name: alice
+        state: present
+        static_ip: 10.8.3.10

@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python
 # -*- coding: utf-8 -*-
 
 # (c) 2026, Bodo Schulz <bodo@boone-schulz.de>
@@ -28,6 +28,7 @@ from __future__ import annotations
 import os
 import pwd
 import re
+import stat
 import tempfile
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -48,6 +49,18 @@ description:
   - Optionally ensures C(.bashrc) sources these files via a managed marker block.
   - Designed to avoid Ansible task loops by handling all users in a single module run.
   - Continues processing all users and collects results; optionally fails at end if any user failed.
+
+attributes:
+  check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
+    support: full
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: posix
 
 options:
   users:
@@ -153,8 +166,13 @@ options:
     required: false
     default: true
 notes:
-  - The module writes files as mode C(0644) and sets ownership to the target user.
+  - The module creates files with mode C(0644); existing files keep their mode. Ownership is set to the target user.
+  - Existing files with the configured names (by default C(.bash_aliases) and C(.bash_functions)) are overwritten,
+    and removed with O(state=absent).
   - If C(manage_bashrc=true) and the user's C(.bashrc) does not exist, the module creates it with the managed block only.
+  - A symlinked C(.bashrc) (or aliases/functions file) stays a symlink; the module writes its target.
+  - Function bodies are indented by two spaces, except bodies that contain a heredoc (C(<<)), which are written verbatim.
+  - With unchanged content, a wrong owner or group of the aliases/functions file is corrected (reported as changed).
 """
 
 EXAMPLES = r"""
@@ -183,7 +201,7 @@ EXAMPLES = r"""
 
 - name: Remove managed files and bashrc blocks
   become: true
-  bash_aliases:
+  bodsch.core.bash_aliases:
     state: absent
     users:
       - name: alice
@@ -195,15 +213,11 @@ changed:
   description: Whether any file was created/updated/removed.
   returned: always
   type: bool
-summary:
-  description: Summary of processed users.
-  returned: always
-  type: dict
-  sample:
-    total: 2
-    ok: 1
-    failed: 1
-    failed_users: ["unknownuser"]
+msg:
+  description: Error summary.
+  returned: when a user failed and O(fail_on_error=true)
+  type: str
+  sample: One or more users failed. See results for details.
 results:
   description: Per-user summary including failures and file actions.
   returned: always
@@ -213,18 +227,10 @@ results:
     - user: alice
       status: ok
       changed: true
-      files:
-        - path: /home/alice/.bash_aliases
-          action: updated
-          backup: /home/alice/.bash_aliases.12345.2026-03-12@12:00~
-        - path: /home/alice/.bashrc
-          action: updated
-          backup: /home/alice/.bashrc.12345.2026-03-12@12:00~
     - user: unknownuser
       status: failed
       changed: false
       error: "User does not exist: 'unknownuser'"
-      files: []
 """
 
 _ALIAS_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -369,7 +375,7 @@ class BashAliasManager:
             return {
                 "failed": True,
                 "changed": overall_changed,
-                "msg": "One or more users failed. See results/summary for details.",
+                "msg": "One or more users failed. See results for details.",
                 "results": results,
                 # "summary": summary,
             }
@@ -436,7 +442,7 @@ class BashAliasManager:
                         mode=0o644,
                         uid=user.uid,
                         gid=user.gid,
-                        check_executemode=self._check_mode,
+                        check_mode=self._check_mode,
                     )
                     changed = True
                     files.append(
@@ -503,6 +509,14 @@ class BashAliasManager:
                 check_mode=self._check_mode,
             )
             files.append(FileChange(path=path, action="updated", backup=bkp))
+            return True
+
+        # Same content, but wrong owner or group: correct it.
+        st = os.stat(path)
+        if (st.st_uid, st.st_gid) != (user.uid, user.gid):
+            if not self._check_mode:
+                os.chown(path, user.uid, user.gid)
+            files.append(FileChange(path=path, action="updated"))
             return True
 
         files.append(FileChange(path=path, action="unchanged"))
@@ -741,6 +755,11 @@ class BashAliasManager:
         """
         return "'" + value.replace("'", "'\"'\"'") + "'"
 
+    @staticmethod
+    def _comment_lines(comment: str) -> List[str]:
+        """Render a (possibly multi-line) comment; every line gets a '#', so none becomes code."""
+        return [f"# {line}".rstrip() for line in comment.splitlines()]
+
     def _render_aliases(self, aliases: Sequence[AliasSpec]) -> str:
         """
         Render deterministic .bash_aliases content.
@@ -756,8 +775,7 @@ class BashAliasManager:
             "",
         ]
         for a in aliases:
-            if a.comment:
-                lines.append(f"# {a.comment}")
+            lines.extend(self._comment_lines(a.comment))
             lines.append(f"alias {a.name}={self._bash_single_quote(a.command)}")
         lines.append("")
         return "\n".join(lines)
@@ -777,12 +795,14 @@ class BashAliasManager:
             "",
         ]
         for fn in functions:
-            if fn.comment:
-                lines.append(f"# {fn.comment}")
+            lines.extend(self._comment_lines(fn.comment))
             lines.append(f"{fn.name}() {{")
+            # Bodies with a heredoc stay verbatim: an indented terminator ("EOF") would
+            # no longer end it. Other bodies are indented as before.
             body = fn.content.strip("\n")
+            indent = "" if "<<" in body else "  "
             for bline in body.splitlines():
-                lines.append(f"  {bline.rstrip()}")
+                lines.append(f"{indent}{bline.rstrip()}")
             lines.append("}")
             lines.append("")
         return "\n".join(lines)
@@ -813,13 +833,23 @@ class BashAliasManager:
         Args:
             path: Target path.
             content: Desired content.
-            mode: File mode.
+            mode: File mode for a new file; an existing file keeps its mode.
             uid: Owner UID.
             gid: Owner GID.
             check_mode: Whether to skip actual writes.
         """
         if check_mode:
             return
+
+        # A symlink (e.g. into a dotfile repository) stays a symlink: write its target.
+        if os.path.islink(path):
+            path = os.path.realpath(path)
+
+        # An existing file (e.g. a .bashrc with 0600) keeps its permissions.
+        try:
+            mode = stat.S_IMODE(os.stat(path).st_mode)
+        except FileNotFoundError:
+            pass
 
         directory = os.path.dirname(path) or "."
         os.makedirs(directory, exist_ok=True)
@@ -881,7 +911,40 @@ class BashAliasManager:
 def main() -> None:
     """Ansible module entrypoint."""
     argument_spec = dict(
-        users=dict(type="list", elements="dict", required=True),
+        users=dict(
+            type="list",
+            elements="dict",
+            required=True,
+            options=dict(
+                name=dict(type="str", required=True),
+                aliases=dict(
+                    type="list",
+                    elements="dict",
+                    required=False,
+                    default=[],
+                    options=dict(
+                        alias=dict(type="str", required=True),
+                        command=dict(type="str", required=True),
+                        comment=dict(type="str", required=False),
+                    ),
+                ),
+                functions=dict(
+                    type="list",
+                    elements="dict",
+                    required=False,
+                    default=[],
+                    options=dict(
+                        name=dict(type="str", required=True),
+                        content=dict(type="str", required=True),
+                        comment=dict(type="str", required=False),
+                    ),
+                ),
+                aliases_filename=dict(type="str", required=False, default=".bash_aliases"),
+                functions_filename=dict(type="str", required=False, default=".bash_functions"),
+                bashrc_filename=dict(type="str", required=False, default=".bashrc"),
+                manage_bashrc=dict(type="bool", required=False, default=True),
+            ),
+        ),
         common_aliases=dict(type="list", elements="dict", required=False, default=[]),
         common_functions=dict(type="list", elements="dict", required=False, default=[]),
         state=dict(

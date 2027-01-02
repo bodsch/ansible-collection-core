@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python
 # -*- coding: utf-8 -*-
 
 """
@@ -43,7 +43,7 @@ Dependencies
 
 :author: Bodo Schulz <me+ansible@bodsch.me>
 :license: Apache-2.0
-:version_added: 1.13.0
+:version_added: 2.13.0
 """
 
 # (c) 2025-2026, Bodo Schulz <bodo@boone-schulz.de>
@@ -63,7 +63,7 @@ from ansible.module_utils.basic import AnsibleModule
 DOCUMENTATION = r"""
 ---
 module: directories
-version_added: "1.13.0"
+version_added: "2.13.0"
 author:
   - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
 
@@ -78,7 +78,8 @@ options:
   base_path:
     description:
       - Base directory prepended to all relative paths.
-    type: str
+      - C(~) and environment variables (C($HOME)) are expanded on the managed node.
+    type: path
     default: "/"
   owner:
     description:
@@ -90,8 +91,13 @@ options:
     type: str
   mode:
     description:
-      - Default octal permission mode for all directories, e.g. C("0755").
-    type: str
+      - Default permission mode for all directories, octal (C("0755")) or symbolic
+        (C("u=rwx,g=rx,o="), C("g+w")) as in M(ansible.builtin.file).
+      - A symbolic mode is applied to the current mode of each directory; for a new directory
+        to C(0755).
+      - As with M(ansible.builtin.file), an unquoted YAML number such as C(0755) is read by YAML as an
+        octal number and works too; a quoted string is the safer form.
+    type: raw
     default: "0755"
   paths:
     description:
@@ -101,8 +107,8 @@ options:
     required: true
     suboptions:
       path:
-        description: Absolute or relative directory path.
-        type: str
+        description: Absolute or relative directory path; C(~) and environment variables are expanded.
+        type: path
         required: true
       owner:
         description: Override owner for this directory.
@@ -111,8 +117,19 @@ options:
         description: Override group for this directory.
         type: str
       mode:
-        description: Override octal permission mode for this directory.
-        type: str
+        description: Override octal permission mode for this directory (string or YAML octal number, see O(mode)).
+        type: raw
+attributes:
+  check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
+    support: full
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: posix
 """
 
 EXAMPLES = r"""
@@ -300,48 +317,51 @@ class Directories:
         """
         # self.module.log(f"Directories::_parse_mode(mode_str: {mode_str})")
 
+        # An int comes from an unquoted YAML octal number (0755 -> 493): it already is
+        # the mode. Its decimal string must not be read as octal again ("493" != 0o755).
+        if isinstance(mode_str, int) and not isinstance(mode_str, bool):
+            if not 0 <= mode_str <= 0o7777:
+                raise ValueError(f"Invalid mode '{mode_str}': out of range")
+            return mode_str
+        if self._is_symbolic(mode_str):
+            # resolved per directory against its current mode (see _resolve_mode);
+            # validate the syntax here, before anything is changed.
+            self._resolve_mode(mode_str, stat_module.S_IFDIR | 0o755)
+            return None
         try:
-            return int(mode_str, 8)
+            return int(str(mode_str), 8)
         except (ValueError, TypeError) as exc:
             raise ValueError(f"Invalid mode '{mode_str}': {exc}") from exc
 
-    def _expand(self, value: str) -> str:
-        """Expand environment variables and a leading ``~`` in *value*.
+    @staticmethod
+    def _is_symbolic(mode_str: Any) -> bool:
+        """True for a symbolic mode such as C(u=rwx,g=rx) or C(g+w)."""
+        return isinstance(mode_str, str) and not mode_str.strip().isdigit()
 
-        Both ``base_path`` and individual path entries may contain shell-style
-        references that Ansible passes through verbatim:
-
-        - **Environment variables** (``$HOME``, ``${HOME}``) are substituted via
-          ``os.path.expandvars`` using the environment of the running module
-          process (which, under ``become_user``, is that target user's
-          environment).
-        - **A leading ``~``** (or ``~user``) is resolved to the corresponding
-          home directory via ``os.path.expanduser``.  This works even when the
-          ``HOME`` environment variable is unset, because ``expanduser`` falls
-          back to the ``pwd`` database for the current UID.
-
-        Variable expansion runs first so that a value such as ``$HOME/foo`` is
-        resolved before the (now redundant) tilde pass.
-
-        Args:
-            value (str): Raw path fragment, possibly containing ``~`` or
-                environment-variable references.
-
-        Returns:
-            str: The fully expanded string.  Returns *value* unchanged when it
-            is falsy (e.g. ``None`` or empty).
+    def _resolve_mode(self, mode_str: str, st_mode: int) -> int:
         """
-        if not value:
-            return value
-        return os.path.expanduser(os.path.expandvars(value))
+        Apply a symbolic mode to ``st_mode`` the way M(ansible.builtin.file) does.
+
+        Raises:
+            ValueError: If the symbolic mode is invalid.
+        """
+        class _Stat:  # _symbolic_mode_to_octal() only reads st_mode
+            pass
+
+        current = _Stat()
+        current.st_mode = st_mode
+        try:
+            return self.module._symbolic_mode_to_octal(current, mode_str)
+        except ValueError as exc:
+            raise ValueError(f"Invalid mode '{mode_str}': {exc}") from exc
 
     def _resolve_path(self, base_path: str, path: str) -> str:
         """Resolve *path* to a normalised absolute filesystem path.
 
-        Both *base_path* and *path* are first run through :meth:`_expand` so
-        that ``~`` and environment-variable references (``$HOME``,
-        ``${HOME}``) are resolved.  The resolution strategy then depends on
-        whether the expanded *path* is absolute:
+        ``~`` and environment-variable references (``$HOME``, ``${HOME}``) are
+        already expanded by the argument spec (``type="path"``), using the
+        environment of the module process (under ``become_user`` that user's).
+        The resolution strategy depends on whether *path* is absolute:
 
         - **Absolute path** (starts with ``/``): returned as-is after
           ``os.path.normpath`` normalisation (removes redundant separators and
@@ -362,13 +382,10 @@ class Directories:
             '/srv/app/data/cache'
             >>> self._resolve_path("/srv/app", "/opt/shared")
             '/opt/shared'
-            >>> self._resolve_path("~/.config/pipewire", "client.conf.d")
+            >>> self._resolve_path("/home/alice/.config/pipewire", "client.conf.d")
             '/home/alice/.config/pipewire/client.conf.d'
         """
         # self.module.log(f"Directories::_resolve_path(base_path: {base_path}, path: {path})")
-
-        base_path = self._expand(base_path)
-        path = self._expand(path)
 
         if os.path.isabs(path):
             return os.path.normpath(path)
@@ -450,9 +467,8 @@ class Directories:
 
         In **check-mode** no writes are performed.  When the directory does not
         exist yet ``created`` is set to ``True`` to signal the expected change.
-        For directories that already exist but whose ownership or permissions
-        *might* need updating, ``attrs_changed`` is set conservatively to
-        ``True`` (live stat data is not available after a simulated makedirs).
+        An existing directory is compared with its real ownership and
+        permissions, so the prediction matches what a real run would change.
 
         Args:
             abs_path (str): Normalised absolute filesystem path to ensure.
@@ -497,6 +513,7 @@ class Directories:
         attrs_changed = False
 
         mode_int = self._parse_mode(mode_str) if mode_str else None
+        symbolic = bool(mode_str) and mode_int is None
         uid = self._lookup_uid(owner) if owner else None
         gid = self._lookup_gid(group) if group else None
 
@@ -510,33 +527,29 @@ class Directories:
             raise OSError(f"Path exists but is not a directory: {abs_path}")
 
         # ── 2. Adjust ownership ──────────────────────────────────────────────────
-        if not check_mode and os.path.exists(abs_path):
+        if os.path.exists(abs_path):
+            # Compare with the real state, in check mode too; only the writes are skipped.
             current = os.stat(abs_path)
 
-            want_uid = uid if uid is not None else -1
-            want_gid = gid if gid is not None else -1
+            if symbolic:
+                mode_int = self._resolve_mode(mode_str, current.st_mode)
 
             needs_chown = (uid is not None and current.st_uid != uid) or (
                 gid is not None and current.st_gid != gid
             )
             if needs_chown:
-                os.chown(abs_path, want_uid, want_gid)
+                if not check_mode:
+                    os.chown(
+                        abs_path,
+                        uid if uid is not None else -1,
+                        gid if gid is not None else -1,
+                    )
                 attrs_changed = True
 
-            # ── 3. Adjust permissions ────────────────────────────────────────────
-            if mode_int is not None:
-                current_mode = stat_module.S_IMODE(current.st_mode)
-                if current_mode != mode_int:
+            if mode_int is not None and stat_module.S_IMODE(current.st_mode) != mode_int:
+                if not check_mode:
                     os.chmod(abs_path, mode_int)
-                    attrs_changed = True
-
-        elif check_mode and (
-            uid is not None or gid is not None or mode_int is not None
-        ):
-            # In check-mode live stat data is unavailable after a simulated
-            # makedirs, so we conservatively assume attributes need updating
-            # for directories that already exist.
-            attrs_changed = not created
+                attrs_changed = True
 
         return {
             "path": abs_path,
@@ -544,7 +557,8 @@ class Directories:
             "changed": created or attrs_changed,
             "owner": owner,
             "group": group,
-            "mode": mode_str,
+            "mode": f"{mode_int:04o}" if (isinstance(mode_str, int) or symbolic) and mode_int is not None
+            else mode_str,
         }
 
 
@@ -559,19 +573,19 @@ def main() -> None:
     via ``exit_json`` (success) or ``fail_json`` (error inside ``run``).
     """
     args = dict(
-        base_path=dict(type="str", default="/"),
+        base_path=dict(type="path", default="/"),
         owner=dict(type="str", default=None),
         group=dict(type="str", default=None),
-        mode=dict(type="str", default="0755"),
+        mode=dict(type="raw", default="0755"),
         paths=dict(
             type="list",
             elements="dict",
             required=True,
             options=dict(
-                path=dict(type="str", required=True),
+                path=dict(type="path", required=True),
                 owner=dict(type="str", default=None),
                 group=dict(type="str", default=None),
-                mode=dict(type="str", default=None),
+                mode=dict(type="raw", default=None),
             ),
         ),
     )

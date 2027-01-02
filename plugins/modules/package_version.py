@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python
 # -*- coding: utf-8 -*-
 
 # (c) 2024-2026, Bodo Schulz <bodo@boone-schulz.de>
@@ -10,7 +10,8 @@ from __future__ import print_function
 import re
 
 from ansible.module_utils import distro
-from ansible.module_utils.basic import AnsibleModule
+from ansible.module_utils.basic import AnsibleModule, missing_required_lib
+from ansible_collections.bodsch.core.plugins.module_utils.module_results import finish
 
 __metaclass__ = type
 
@@ -27,6 +28,22 @@ short_description: Attempts to determine the version of a package to be installe
 description:
     - Attempts to determine the version of a package to be installed or already installed.
     - Supports apt, pacman, dnf (or yum) as package manager.
+    - Derivatives are recognised by C(ID_LIKE) in C(/etc/os-release) (for example Linux Mint, Raspbian, Manjaro).
+    - With apt, C(state=available) refreshes the package lists first (C(apt-get update)); if that
+      fails (no root, no network), the existing lists are used and a warning is shown.
+      C(state=installed) and check mode do not refresh them.
+
+attributes:
+  check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
+    support: full
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: debian, archlinux, redhat
 
 options:
   state:
@@ -34,8 +51,18 @@ options:
       - The status of a package.
       - Defines whether the version of an already installed (C(installed)) package or the
         version of a package available for installation (C(available)) is output.
+    type: str
     default: available
-    required: true
+    choices:
+      - installed
+      - available
+  package_version:
+    description:
+      - Has no effect and will be removed in version 3.0.0 of bodsch.core.
+      - Passing it causes a deprecation warning.
+    type: str
+    default: ""
+    required: false
   repository:
     description:
       - Name of the repository in which the search is being conducted.
@@ -80,30 +107,51 @@ EXAMPLES = r"""
 """
 
 RETURN = r"""
-full_version:
+available:
     description:
-        - Version String
-    type: string
-platform_version:
+        - Version of the package, installed or available depending on O(state).
+        - The key is called C(available) for both states.
+    type: dict
+    returned: success
+    contains:
+        full_version:
+            description:
+                - Version String
+            type: str
+            sample: "8.2.7"
+        platform_version:
+            description:
+                - Version String with major and minor Part (e.g. 8.1)
+            type: str
+            sample: "8.2"
+        major_version:
+            description:
+                - major Version (e.g. 8)
+            type: str
+            sample: "8"
+        version_string_compressed:
+            description:
+                - Compressed variant of (C(full_version)) (e.g. 827).
+                - Only needed for RedHat-based distributions.
+            type: str
+            sample: "827"
+available_versions:
     description:
-        - Version String with major and minor Part (e.g. 8.1)
-    type: string
-major_version:
+        - Partial search result when no version could be determined.
+    type: str
+    returned: failure
+msg:
     description:
-        - major Version (e.g. 8)
-    type: string
-version_string_compressed:
-    description:
-        - Compressed variant of (C(platform_version)) (e.g. 81).
-        - Only needed for RedHat-based distributions.
-    type: string
+        - Status or error message.
+    type: str
+    returned: always
 """
 
 # ---------------------------------------------------------------------------------------
 
 
 class PackageVersion(object):
-    """ """
+    """Look up the available version of a package with the distribution's package manager."""
 
     def __init__(self, module):
 
@@ -123,25 +171,32 @@ class PackageVersion(object):
         )
 
     def run(self):
-        """ """
+        """
+        Return the module result: C(available) holds full, platform, major and compressed
+        version; failed=True for an unsupported distribution or an unknown package.
+        """
         version = ""
         error = True
         msg = f"unknown or unsupported distribution: '{self.distribution}'"
 
-        if self.distribution.lower() in ["debian", "ubuntu"]:
+        # The distribution and the ones it is based on (ID_LIKE), e.g. linuxmint -> ubuntu debian.
+        family = {self.distribution.lower()} | set(distro.like().lower().split())
+
+        if family & {"debian", "ubuntu"}:
             error, version, msg = self._search_apt()
 
-        if self.distribution.lower() in ["arch", "artix"]:
+        elif family & {"arch", "artix"}:
             error, version, msg = self._search_pacman()
 
-        if self.distribution.lower() in [
+        elif family & {
             "centos",
             "oracle",
             "redhat",
             "fedora",
             "rocky",
             "almalinux",
-        ]:
+            "rhel",
+        }:
             error, version, msg = self._search_yum()
 
         if error:
@@ -178,69 +233,52 @@ class PackageVersion(object):
 
     def _search_apt(self):
         """
-        support apt
-        """
-        import apt
+        Look up the version with python3-apt.
 
-        pkg = None
+        C(state=installed) reads the installed version, C(available) the newest candidate.
+        Epoch (C(2:)) and Debian revision (C(-1), C(+93), C(~bpo)) are stripped.
+
+        Returns:
+            Tuple (error, version or None, message).
+        """
+        try:
+            import apt
+        except ImportError:
+            self.module.fail_json(msg=missing_required_lib("python3-apt"))
 
         cache = apt.cache.Cache()
 
-        # try:
-        #     cache.update()
-        # except SystemError as error:
-        #     self.module.log(msg=f"error         : {error}")
-        #     raise FetchFailedException(error)
-        # if not res and raise_on_error:
-        #     self.module.log(msg="FetchFailedException()")
-        #     raise FetchFailedException()
-        # else:
-        #     cache.open()
+        # The installed version needs no package lists; only C(available) refreshes them.
+        if self.state == "available" and not self.module.check_mode:
+            try:
+                cache.update()
+            except Exception as error:
+                # No root, no network or a locked list directory: use the existing lists.
+                self.module.warn(f"apt-get update failed, using the existing package lists: {error}")
 
         try:
-            cache.update()
             cache.open()
-        except SystemError as error:
-            self.module.log(msg=f"error         : {error}")
-            return False, None, f"package {self.package_name} is not installed"
         except Exception as error:
-            self.module.log(msg=f"error         : {error}")
+            self.module.fail_json(msg=f"could not open the apt cache: {error}")
 
         try:
             pkg = cache[self.package_name]
-            version_string = None
-
-            # debian:10 / buster:
-            #  [php-fpm=2:7.3+69]
-            # ubuntu:20.04 / focal
-            #  [php-fpm=2:7.4+75]
-            # debian:9 : 1:10.4.20+maria~stretch'
-            # debian 10: 1:10.4.20+maria~buster
-            #
         except KeyError as error:
             self.module.log(msg=f"error         : {error}")
             return False, None, f"package {self.package_name} is not installed"
 
-        if pkg:
-            # self.module.log(msg=f"  - pkg       : {pkg} ({type(pkg)})")
-            # self.module.log(msg=f"  - installed : {pkg.is_installed}")
-            # self.module.log(msg=f"  - shortname : {pkg.shortname}")
-            # self.module.log(msg=f"  - versions  : {pkg.versions}")
-            # self.module.log(msg=f"  - versions  : {pkg.versions[0]}")
+        if self.state == "installed":
+            if not pkg.installed:
+                return False, None, f"package {self.package_name} is not installed"
+            raw_version = pkg.installed.version
+        else:
+            if not pkg.versions:
+                return False, None, f"package {self.package_name} has no installable version"
+            raw_version = pkg.versions[0].version
 
-            pkg_version = pkg.versions[0]
-            version = pkg_version.version
-
-            if version[1] == ":":
-                pattern = re.compile(r"(?<=\:)(?P<version>.*?)(?=[-+])")
-            else:
-                pattern = re.compile(r"(?P<version>.*?)(?=[-+])")
-
-            result = re.search(pattern, version)
-            version_string = result.group("version")
-
-            # self.module.log(msg=f"  - version_string  : {version_string}")
-        return False, version_string, ""
+        # [epoch:]upstream_version[-debian_revision], e.g. 2:8.2+93, 1:10.11.6-0+deb12u1, 2.7.10
+        match = re.match(r"^(?:\d+:)?(?P<version>.+?)(?=[-+~]|$)", raw_version)
+        return False, match.group("version"), ""
 
     def _search_yum(self):
         """
@@ -314,47 +352,42 @@ class PackageVersion(object):
 
     def _search_pacman(self):
         """
-        pacman support
-        pacman --noconfirm --sync --search php7 | grep -E "^(extra|world)\\/php7 (.*)\\[installed\\]" | cut -d' ' -f2
+        Look up the version with pacman (C(--query --search) or C(--sync --search)).
+
+        Only the package with exactly this name counts; the epoch (C(1:)) and the pkgrel
+        are stripped.
+
+        Returns:
+            Tuple (error, version or None, message).
         """
         pacman_bin = self.module.get_bin_path("pacman", True)
 
-        version = None
-        args = []
-        args.append(pacman_bin)
-
+        args = [pacman_bin]
         if self.state == "installed":
             args.append("--query")
         else:
             args.append("--noconfirm")
             args.append("--sync")
-
         args.append("--search")
         args.append(self.package_name)
 
         rc, out, err = self._pacman(args)
 
-        if rc == 0:
-            pattern = re.compile(
-                # r'^(?P<repository>core|extra|community|world|local)\/{}[0-9\s]*(?P<version>\d\.\d).*-.*'.format(self.package_name),
-                r"^(?P<repository>core|extra|community|world|local)\/{} (?P<version>\d+(\.\d+){{0,2}}(\.\*)?)-.*".format(
-                    self.package_name
-                ),
-                re.MULTILINE,
-            )
+        if rc != 0:
+            return False, None, f"package {self.package_name} not found"
 
-            result = re.search(pattern, out)
+        # e.g. "extra/gtk3 1:3.24.52-2 [installed]"
+        pattern = re.compile(
+            r"^(?P<repository>\S+)/{} (?:\d+:)?(?P<version>\d+(\.\d+){{0,2}}(\.\*)?)-".format(
+                re.escape(self.package_name)
+            ),
+            re.MULTILINE,
+        )
+        result = re.search(pattern, out)
+        if not result:
+            return False, None, f"package {self.package_name} not found (only similar names)"
 
-            msg = ""
-            error = False
-            version = result.group("version")
-
-        else:
-            msg = f"package {self.package_name} not found"
-            error = False
-            version = None
-
-        return error, version, msg
+        return False, result.group("version"), ""
 
     def _pacman(self, cmd):
         """
@@ -381,20 +414,25 @@ def main():
             default="available",
         ),
         package_name=dict(required=True, type="str"),
-        package_version=dict(required=False, default=""),
+        package_version=dict(
+            required=False,
+            default="",
+            removed_in_version="3.0.0",
+            removed_from_collection="bodsch.core",
+        ),
         repository=dict(required=False, default=""),
     )
 
     module = AnsibleModule(
         argument_spec=args,
-        supports_check_mode=False,
+        supports_check_mode=True,
     )
 
     result = PackageVersion(module).run()
 
     module.log(msg=f"= result : '{result}'")
 
-    module.exit_json(**result)
+    finish(module, result)
 
 
 # import module snippets

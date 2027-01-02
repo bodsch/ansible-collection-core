@@ -3,16 +3,7 @@ name: CI
 
 on:
   workflow_dispatch:
-    inputs:
-      logLevel:
-        description: 'Log level'
-        required: true
-        default: 'warning'
-        type: choice
-        options:
-          - info
-          - warning
-          - debug
+
   push:
     branches:
       - 'main'
@@ -34,6 +25,10 @@ on:
       - "!README.md"
       - '!roles/*/*.md'
 
+concurrency:
+  group: ci-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
 env:
   COLLECTION_NAMESPACE: bodsch
   COLLECTION_NAME: core
@@ -46,15 +41,15 @@ defaults:
 
 jobs:
   arch:
-    name: "${{ matrix.image }}: ${{ matrix.collection_role }} (ansible ${{ matrix.ansible-version }}, python ${{ matrix.python_version }})"
+    name: "${{ matrix.image }}: ${{ matrix.collection_role }} (ansible ${{ matrix.ansible }}, python ${{ matrix.python_version }})"
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
       matrix:
         image:
           - archlinux:latest
-        ansible-version:
-          - '10.7'
+        ansible:
+          - '13.0'
         python_version:
           - "3.12"
           - "3.13"
@@ -72,12 +67,12 @@ jobs:
 
     steps:
       - name: check out the codebase.
-        uses: actions/checkout@v6.0.2
+        uses: actions/checkout@v7.0.1
         with:
-          path: 'ansible-collection-core'
+          ref: ${{ github.event.workflow_run.head_branch }}
 
       - name: 🐍 set up python
-        uses: actions/setup-python@v6.2.0
+        uses: actions/setup-python@v7.0.0
         with:
           python-version: "${{ matrix.python_version }}"
 
@@ -100,7 +95,7 @@ jobs:
         run: |
           make \
             test \
-              -e TOX_ANSIBLE="ansible_${{ matrix.ansible-version }}" \
+              -e TOX_ANSIBLE="ansible_${{ matrix.ansible }}" \
               -e DISTRIBUTION="${{ matrix.image }}" \
               -e COLLECTION_ROLE="${{ matrix.collection_role }}" \
               -e COLLECTION_SCENARIO="${{ matrix.scenario }}"

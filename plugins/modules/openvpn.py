@@ -1,15 +1,18 @@
-#!/usr/bin/python3
+#!/usr/bin/python
 # -*- coding: utf-8 -*-
 
-# (c) 2022, Bodo Schulz <bodo@boone-schulz.de>
+# (c) 2022-2026, Bodo Schulz <bodo@boone-schulz.de>
+# Apache-2.0 (see LICENSE or https://opensource.org/license/apache-2-0)
+# SPDX-License-Identifier: Apache-2.0
 
 from __future__ import absolute_import, division, print_function
 
 import os
-import sys
+import re
 
-from ansible.module_utils import distro
 from ansible.module_utils.basic import AnsibleModule
+from ansible_collections.bodsch.core.plugins.module_utils.module_results import finish
+from ansible_collections.bodsch.core.plugins.module_utils.pem import first_certificate
 
 # ---------------------------------------------------------------------------------------
 
@@ -17,14 +20,14 @@ DOCUMENTATION = r"""
 ---
 module: openvpn
 short_description: Generate OpenVPN tls-auth key or create an Easy-RSA client and inline .ovpn configuration
-version_added: "1.1.3"
+version_added: "2.0.0"
 author:
   - Bodo Schulz (@bodsch) <me+ansible@bodsch.me>
 
 description:
   - Generates an OpenVPN static key (tls-auth / ta.key) using C(openvpn --genkey).
   - Creates an Easy-RSA client certificate (C(build-client-full <user> nopass)) and renders an inline client configuration
-    from C(/etc/openvpn/client.ovpn.template) into C(<destination_directory>/<username>.ovpn).
+    from O(template) into C(<destination_directory>/<username>.ovpn).
   - Supports a marker file via C(creates) to make the operation idempotent.
 
 options:
@@ -33,6 +36,8 @@ options:
       - Operation mode.
       - C(genkey) generates a static key file using the OpenVPN binary.
       - C(create_user) creates an Easy-RSA client (key/cert) and generates an inline C(.ovpn) file using a template.
+      - C(create_user) is deprecated and will be removed in version 3.0.0 of bodsch.core; use
+        M(bodsch.core.openvpn_client_certificate) and M(bodsch.core.openvpn_ovpn) instead.
     type: str
     default: genkey
     choices:
@@ -41,20 +46,23 @@ options:
 
   secret:
     description:
-      - Destination path for the generated OpenVPN static key when C(state=genkey).
-      - Required by the module interface even if C(state=create_user).
-    type: str
-    required: true
+      - Destination path for the generated OpenVPN static key.
+      - Required with C(state=genkey), not used with C(state=create_user).
+      - An existing, non-empty key file is kept; use O(force=true) to generate a new one.
+    type: path
+    required: false
 
   username:
     description:
-      - Client username to create when C(state=create_user).
+      - Client username to create.
+      - Required with C(state=create_user).
     type: str
     required: false
 
   destination_directory:
     description:
-      - Target directory where the generated client configuration C(<username>.ovpn) is written when C(state=create_user).
+      - Target directory where the generated client configuration C(<username>.ovpn) is written.
+      - Required with C(state=create_user).
     type: str
     required: false
 
@@ -76,19 +84,42 @@ options:
   force:
     description:
       - If enabled and C(creates) is set, removes the marker file before checking C(creates).
+      - With C(state=genkey), also replaces an existing key file. All clients need the new key afterwards.
     type: bool
     default: false
 
   easyrsa_directory:
     description:
-      - Reserved for future use (currently not used by the module implementation).
+      - Has no effect and will be removed in version 3.0.0 of bodsch.core.
+      - Passing it causes a deprecation warning.
     type: str
     required: false
 
+  template:
+    description:
+      - Jinja2 template for the client configuration of C(state=create_user); it gets the
+        variables C(key) and C(cert).
+      - A relative path is relative to O(chdir).
+    type: path
+    default: /etc/openvpn/client.ovpn.template
+    version_added: "2.15.0"
+
 notes:
   - Check mode is not supported.
-  - For Ubuntu 20.04, the module uses the legacy C(--genkey --secret <file>) variant; other systems use C(--genkey secret <file>).
+  - With OpenVPN older than 2.5 (for example 2.4 on Ubuntu 20.04), the module uses the legacy
+    C(--genkey --secret <file>) variant; newer versions use C(--genkey secret <file>).
 
+attributes:
+  check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
+    support: none
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: posix
 requirements:
   - C(openvpn) binary available on the target for C(state=genkey).
   - C(easyrsa) binary and a working Easy-RSA PKI for C(state=create_user).
@@ -117,7 +148,6 @@ EXAMPLES = r"""
 - name: Create Easy-RSA client and write inline .ovpn
   bodsch.core.openvpn:
     state: create_user
-    secret: /dev/null              # required by module interface, not used here
     username: alice
     destination_directory: /etc/openvpn/clients
     chdir: /etc/easy-rsa
@@ -125,7 +155,6 @@ EXAMPLES = r"""
 - name: Create user only if marker does not exist
   bodsch.core.openvpn:
     state: create_user
-    secret: /dev/null
     username: bob
     destination_directory: /etc/openvpn/clients
     chdir: /etc/easy-rsa
@@ -192,12 +221,23 @@ class OpenVPN(object):
         self._creates = module.params.get("creates", None)
         self._destination_directory = module.params.get("destination_directory", None)
 
-        self._openvpn = module.get_bin_path("openvpn", True)
-        self._easyrsa = module.get_bin_path("easyrsa", True)
+        # Only the binary of the requested state is required.
+        self._openvpn = module.get_bin_path("openvpn", True) if self.state == "genkey" else None
+        self._easyrsa = module.get_bin_path("easyrsa", True) if self.state == "create_user" else None
 
-        self.distribution, self.version, self.codename = distro.linux_distribution(
-            full_distribution_name=False
-        )
+        self._template = module.params.get("template")
+
+    def _openvpn_older_than(self, major, minor):
+        """
+        True if ``openvpn --version`` reports a version below ``major.minor``.
+
+        An unknown version counts as current (the current syntax is used).
+        """
+        rc, out, _err = self.module.run_command([self._openvpn, "--version"], check_rc=False)
+        match = re.search(r"OpenVPN (\d+)\.(\d+)", out or "")
+        if not match:
+            return False
+        return (int(match.group(1)), int(match.group(2))) < (major, minor)
 
     def run(self):
         """
@@ -225,14 +265,17 @@ class OpenVPN(object):
         args = []
 
         if self.state == "genkey":
+            # A new ta.key locks out every client: keep an existing key unless forced.
+            if not self.force and os.path.isfile(self._secret) and os.path.getsize(self._secret) > 0:
+                return dict(changed=False, message="tls-auth key already exists")
+
             args.append(self._openvpn)
             args.append("--genkey")
-            if self.distribution.lower() == "ubuntu" and self.version == "20.04":
-                # OpenVPN 2.5.5
-                # ubuntu 20.04 wants `--secret`
+            if self._openvpn_older_than(2, 5):
+                # OpenVPN < 2.5 (e.g. 2.4.7 on Ubuntu 20.04) only knows `--genkey --secret <file>`.
                 args.append("--secret")
             else:
-                # WARNING: Using --genkey --secret filename is DEPRECATED.  Use --genkey secret filename instead.
+                # 2.5+: `--genkey --secret <file>` is deprecated in favour of `--genkey secret <file>`.
                 args.append("secret")
             args.append(self._secret)
 
@@ -249,11 +292,7 @@ class OpenVPN(object):
         result["result"] = "{}".format(out.rstrip())
 
         if rc == 0:
-            force_mode = "0600"
-            if isinstance(force_mode, str):
-                mode = int(force_mode, base=8)
-
-            os.chmod(self._secret, mode)
+            os.chmod(self._secret, 0o600)
 
             result["changed"] = True
         else:
@@ -302,15 +341,19 @@ class OpenVPN(object):
                 with open(key_file, "r") as k_file:
                     k_data = k_file.read().rstrip("\n")
 
-                cert = self.extract_certs_as_strings(cert_file)[0].rstrip("\n")
+                try:
+                    cert = first_certificate(cert_file)
+                except ValueError as exc:
+                    self.module.fail_json(msg=f"invalid client certificate: {exc}")
 
                 # take openvpn client template and fill
                 from jinja2 import Template
 
-                tpl = "/etc/openvpn/client.ovpn.template"
-
-                with open(tpl) as file_:
-                    tm = Template(file_.read())
+                try:
+                    with open(self._template) as file_:
+                        tm = Template(file_.read())
+                except OSError as exc:
+                    self.module.fail_json(msg=f"cannot read the template {self._template}: {exc.strerror}")
                 # self.module.log(msg=json.dumps(data, sort_keys=True))
 
                 d = tm.render(key=k_data, cert=cert)
@@ -319,14 +362,12 @@ class OpenVPN(object):
                     self._destination_directory, "{}.ovpn".format(self._username)
                 )
 
-                with open(destination, "w") as fp:
+                # The file holds the client's private key: create it with 0600, so it is
+                # never readable by others, not even until a later chmod.
+                fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w") as fp:
                     fp.write(d)
-
-                force_mode = "0600"
-                if isinstance(force_mode, str):
-                    mode = int(force_mode, base=8)
-
-                os.chmod(destination, mode)
+                os.chmod(destination, 0o600)  # an existing file keeps its old mode on open()
 
                 result["failed"] = False
                 result["changed"] = True
@@ -341,37 +382,6 @@ class OpenVPN(object):
         result["result"] = message
 
         return result
-
-    def extract_certs_as_strings(self, cert_file):
-        certs = []
-        with open(cert_file) as whole_cert:
-            cert_started = False
-            content = ""
-            for line in whole_cert:
-                if "-----BEGIN CERTIFICATE-----" in line:
-                    if not cert_started:
-                        content += line
-                        cert_started = True
-                    else:
-                        print("Error, start cert found but already started")
-                        sys.exit(1)
-                elif "-----END CERTIFICATE-----" in line:
-                    if cert_started:
-                        content += line
-                        certs.append(content)
-                        content = ""
-                        cert_started = False
-                    else:
-                        print("Error, cert end found without start")
-                        sys.exit(1)
-                elif cert_started:
-                    content += line
-
-            if cert_started:
-                print("The file is corrupted")
-                sys.exit(1)
-
-        return certs
 
     def __vpn_user_req(self):
         """ """
@@ -406,24 +416,42 @@ def main():
     args = dict(
         state=dict(default="genkey", choices=["genkey", "create_user"]),
         force=dict(required=False, default=False, type="bool"),
-        secret=dict(required=True, type="str"),
+        secret=dict(required=False, type="path", no_log=False),
         username=dict(required=False, type="str"),
-        easyrsa_directory=dict(required=False, type="str"),
+        easyrsa_directory=dict(
+            required=False,
+            type="str",
+            removed_in_version="3.0.0",
+            removed_from_collection="bodsch.core",
+        ),
+        template=dict(required=False, type="path", default="/etc/openvpn/client.ovpn.template"),
         destination_directory=dict(required=False, type="str"),
-        chdir=dict(required=False),
-        creates=dict(required=False),
+        chdir=dict(required=False, type="path"),
+        creates=dict(required=False, type="path"),
     )
     module = AnsibleModule(
         argument_spec=args,
         supports_check_mode=False,
+        required_if=[
+            ("state", "genkey", ["secret"]),
+            ("state", "create_user", ["username", "destination_directory"]),
+        ],
     )
+
+    if module.params["state"] == "create_user":
+        module.deprecate(
+            "state=create_user is deprecated; use bodsch.core.openvpn_client_certificate "
+            "to create the certificate and bodsch.core.openvpn_ovpn to render the .ovpn file.",
+            version="3.0.0",
+            collection_name="bodsch.core",
+        )
 
     o = OpenVPN(module)
     result = o.run()
 
     module.log(msg="= result: {}".format(result))
 
-    module.exit_json(**result)
+    finish(module, result)
 
 
 # import module snippets

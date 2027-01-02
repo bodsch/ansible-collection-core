@@ -1,5 +1,8 @@
-#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+
+# (c) 2023-2025, Bodo Schulz <bodo@boone-schulz.de>
+# Apache-2.0 (see LICENSE or https://opensource.org/license/apache-2-0)
+# SPDX-License-Identifier: Apache-2.0
 
 import difflib
 import itertools
@@ -95,12 +98,13 @@ class SideBySide:
         # Berechne, wie viele Zeichen pro Seite bleiben:
         side_width = (width - len(sep) - (1 - width % 2)) // 2
 
-        # Wrap/flatten beide Seiten
-        left_wrapped = self._wrap_and_flatten(left, side_width)
-        right_wrapped = self._wrap_and_flatten(right, side_width)
-
-        # Paare bilden, fehlende Zeilen mit leerem String auffüllen
-        pairs = list(itertools.zip_longest(left_wrapped, right_wrapped, fillvalue=""))
+        # Erst Zeilenpaare bilden, dann jedes Paar für sich umbrechen: so bleibt eine
+        # Zeile neben ihrem Gegenüber, auch wenn nur eine Seite umbricht.
+        pairs = []
+        for l_row, r_row in itertools.zip_longest(left, right, fillvalue=""):
+            l_wrapped = self._wrap_and_flatten([l_row], side_width)
+            r_wrapped = self._wrap_and_flatten([r_row], side_width)
+            pairs.extend(itertools.zip_longest(l_wrapped, r_wrapped, fillvalue=""))
 
         # Falls Überschriften angegeben, voranstellen (einschließlich Unterstreichung)
         if left_title or right_title:
@@ -259,7 +263,7 @@ class SideBySide:
 
         if not f1.is_file() or not f2.is_file():
             self.module.log(f"  Eine oder beide Dateien existieren nicht: {f1}, {f2}")
-            # Hier geben wir für den Fall „Datei fehlt“ einfach einen leeren String zurück.
+            # Hier geben wir für den Fall "Datei fehlt" einfach einen leeren String zurück.
             return ""
 
         # Dateien in Listen von Zeilen einlesen (ohne trailing "\n")

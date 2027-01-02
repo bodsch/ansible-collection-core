@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python
 # -*- coding: utf-8 -*-
 
 # (c) 2024-2026, Bodo Schulz <bodo@boone-schulz.de>
@@ -21,18 +21,20 @@ import os
 from typing import Any, Dict, Final, List
 
 from ansible.module_utils.basic import AnsibleModule
+from ansible_collections.bodsch.core.plugins.module_utils.module_results import finish
 from ansible_collections.bodsch.core.plugins.module_utils.checksum import Checksum
 from ansible_collections.bodsch.core.plugins.module_utils.directory import (
     create_directory,
 )
-from ansible_collections.bodsch.core.plugins.module_utils.file import chmod, remove_file
+from ansible_collections.bodsch.core.plugins.module_utils.atomic_file import AtomicFileWriter
+from ansible_collections.bodsch.core.plugins.module_utils.file import remove_file
 
 # ---------------------------------------------------------------------------------------
 
 DOCUMENTATION = r"""
 ---
 module: facts
-version_added: "1.0.10"
+version_added: "1.0.0"
 author:
   - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
 
@@ -49,12 +51,22 @@ description:
 
 attributes:
   check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
     support: full
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: posix
 
 notes:
   - The module supports check mode.
-  - The option O(facts) remains required to preserve the current module
-    interface, even when O(state=absent).
+  - Fact values are printed verbatim; shell syntax such as C($VAR) or C($(cmd)) in a value is not expanded.
+    Fact files written by older versions of this module (which expanded it) are rewritten on the next run.
+  - The C(.fact) file is replaced atomically with mode C(0755); C(/etc/ansible/facts.d) gets C(0755).
+    Existing C(.fact) files keep their mode until they are rewritten.
 
 options:
   state:
@@ -71,6 +83,7 @@ options:
   name:
     description:
       - Name of the fact file without the C(.fact) suffix.
+      - A plain file name; C(/) is not allowed.
     type: str
     required: true
 
@@ -79,8 +92,9 @@ options:
       - Dictionary containing the fact payload.
       - This value is written to the generated local fact file when
         O(state=present).
+      - Required with O(state=present), not needed with O(state=absent).
     type: dict
-    required: true
+    required: false
 
   append:
     description:
@@ -165,6 +179,13 @@ class AnsibleFacts:
 
         self.state: str = module.params.get("state")
         self.name: str = module.params.get("name")
+
+        # The name becomes part of two paths (facts.d and the cache directory).
+        if not self.name or self.name in (".", "..") or "/" in self.name or "\x00" in self.name:
+            self.module.fail_json(
+                msg=f"facts: invalid name {self.name!r}; use a plain file name without '/'."
+            )
+
         self.facts: Dict[str, Any] = dict(module.params.get("facts") or {})
         self.append: bool = bool(module.params.get("append", True))
 
@@ -189,7 +210,9 @@ class AnsibleFacts:
         current_facts = self._load_existing_facts()
         target_facts = self._build_target_facts(current_facts)
 
-        if not self._has_changed(current_facts, target_facts):
+        if not self._has_changed(current_facts, target_facts) and self._fact_file_current(
+            target_facts
+        ):
             return self._build_result(
                 changed=False,
                 failed=False,
@@ -211,22 +234,6 @@ class AnsibleFacts:
             failed=False,
             msg="The facts have been successfully written.",
         )
-
-    def list_files(self, startpath: str) -> None:
-        """
-        Log a recursive directory tree for debugging purposes.
-
-        Args:
-            startpath: Directory path to traverse recursively.
-        """
-        for root, _dirs, files in os.walk(startpath):
-            level = root.replace(startpath, "").count(os.sep)
-            indent = " " * 4 * level
-            self.module.log(msg=f"{indent}{os.path.basename(root)}/")
-
-            subindent = " " * 4 * (level + 1)
-            for file_name in files:
-                self.module.log(msg=f"{subindent}{file_name}")
 
     def _build_result(self, changed: bool, failed: bool, msg: str) -> Dict[str, Any]:
         """
@@ -260,7 +267,7 @@ class AnsibleFacts:
         Ensure that all required directories exist.
         """
         create_directory(self.cache_directory)
-        create_directory(self.FACTS_DIRECTORY, mode="0775")
+        create_directory(self.FACTS_DIRECTORY, mode="0755")
 
     def _remove_fact_files(self) -> Dict[str, Any]:
         """
@@ -352,6 +359,37 @@ class AnsibleFacts:
         new_checksum = self.checksum.checksum(target_facts)
         return old_checksum != new_checksum
 
+    @staticmethod
+    def _render_fact_script(facts_data: Dict[str, Any]) -> str:
+        """
+        Render the executable fact file that prints the facts as JSON.
+
+        The heredoc delimiter is quoted, so the shell prints the JSON verbatim: no
+        expansion of C($VAR), backticks, C($(...)) or backslashes in fact values.
+        JSON encodes newlines inside values, so no line can end the heredoc early.
+        """
+        fact_payload = json.dumps(facts_data, indent=2, sort_keys=True)
+        return (
+            "#!/usr/bin/env bash\n"
+            "# generated by ansible\n"
+            "cat <<'EOF'\n"
+            f"{fact_payload}\n"
+            "EOF\n"
+        )
+
+    def _fact_file_current(self, facts_data: Dict[str, Any]) -> bool:
+        """
+        Return True if the fact file on disk matches the rendered script.
+
+        Fact files written by older versions (unquoted heredoc) or edited by hand are
+        rewritten, even when the cached facts are unchanged.
+        """
+        try:
+            with open(self.facts_file, "r", encoding="utf-8") as file_handle:
+                return file_handle.read() == self._render_fact_script(facts_data)
+        except OSError:
+            return False
+
     def _write_facts(self, facts_data: Dict[str, Any]) -> None:
         """
         Persist the fact payload, cache file, and checksum.
@@ -359,26 +397,22 @@ class AnsibleFacts:
         Args:
             facts_data: Final fact payload to write.
         """
-        fact_payload = json.dumps(facts_data, indent=2, sort_keys=True)
-        fact_script = (
-            "#!/usr/bin/env bash\n"
-            "# generated by ansible\n"
-            "cat <<EOF\n"
-            f"{fact_payload}\n"
-            "EOF\n"
-        )
+        fact_script = self._render_fact_script(facts_data)
 
-        with open(self.facts_file, "w", encoding="utf-8") as file_handle:
-            file_handle.write(fact_script)
-
-        with open(self.json_file, "w", encoding="utf-8") as file_handle:
+        # Cache first, the .fact file last: if anything fails, the old .fact file stays
+        # complete and the next run sees that it is not current and writes it again.
+        with AtomicFileWriter(self.json_file) as file_handle:
             json.dump(facts_data, file_handle, indent=2, sort_keys=True)
 
-        chmod(self.facts_file, "0775")
         self.checksum.write_checksum(
             self.checksum_file,
             self.checksum.checksum(facts_data),
         )
+
+        # Executed by the setup module (as root): executable, not group-writable.
+        with AtomicFileWriter(self.facts_file) as file_handle:
+            os.fchmod(file_handle.fileno(), 0o755)
+            file_handle.write(fact_script)
 
 
 def main() -> None:
@@ -401,7 +435,7 @@ def main() -> None:
         ),
         facts=dict(
             type="dict",
-            required=True,
+            required=False,
         ),
         append=dict(
             type="bool",
@@ -412,6 +446,7 @@ def main() -> None:
 
     module = AnsibleModule(
         argument_spec=args,
+        required_if=[("state", "present", ["facts"])],
         supports_check_mode=True,
     )
 
@@ -419,7 +454,7 @@ def main() -> None:
     result = obj.run()
 
     module.log(msg=f"= result: {result}")
-    module.exit_json(**result)
+    finish(module, result)
 
 
 if __name__ == "__main__":

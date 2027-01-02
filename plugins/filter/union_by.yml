@@ -1,0 +1,44 @@
+---
+DOCUMENTATION:
+  name: union_by
+  version_added: "1.0.0"
+  author:
+    - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
+  short_description: Merge a list of dictionaries into default dictionaries by one key.
+  description:
+    - The defaults keep their order. An entry of the input whose O(union_by) value matches a default
+      replaces that default completely (no deep merge).
+    - Entries of the input without a matching default or without the key are appended in their order.
+    - A key value that occurs more than once in the input fails (before 2.15.0 the later entries
+      were appended).
+    - Neither argument is changed.
+  positional: defaults, union_by
+  options:
+    _input:
+      description: Own entries.
+      type: list
+      elements: dict
+      required: true
+    defaults:
+      description: Default entries.
+      type: list
+      elements: dict
+      required: true
+    union_by:
+      description: Key that identifies an entry, for example C(name).
+      type: str
+      required: true
+  notes:
+    - Input or O(defaults) that is not a list of dictionaries fails with an error.
+    - Duplicate O(union_by) values in the input fail with an error.
+
+EXAMPLES: |
+  - name: Python packages, own versions replace the defaults
+    ansible.builtin.set_fact:
+      python_packages: "{{ docker_python_packages | bodsch.core.union_by(docker_defaults_python_packages, union_by='name') }}"
+
+RETURN:
+  _value:
+    description: Defaults with replaced entries, followed by the remaining own entries.
+    type: list
+    elements: dict

@@ -1,0 +1,35 @@
+---
+DOCUMENTATION:
+  name: config_bool
+  version_added: "1.0.0"
+  author:
+    - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
+  short_description: Render a boolean as a configuration word.
+  description:
+    - Returns O(true_as) for C(true) and O(false_as) for C(false).
+    - Any other value is returned unchanged.
+  positional: true_as, false_as
+  options:
+    _input:
+      description: Value to render.
+      type: raw
+      required: true
+    true_as:
+      description: Text for C(true).
+      type: str
+      default: "yes"
+    false_as:
+      description: Text for C(false).
+      type: str
+      default: "no"
+
+EXAMPLES: |
+  - name: Value for a config file
+    ansible.builtin.set_fact:
+      compression: "{{ true | bodsch.core.config_bool(true_as='on', false_as='off') }}"
+    # compression == "on"
+
+RETURN:
+  _value:
+    description: O(true_as) or O(false_as) for booleans, otherwise the input.
+    type: raw

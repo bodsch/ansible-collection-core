@@ -1,0 +1,46 @@
+---
+DOCUMENTATION:
+  name: linked_version
+  version_added: "1.1.0"
+  author:
+    - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
+  short_description: Check whether a binary is a symlink into a given installation directory.
+  description:
+    - Takes the C(stat) dictionary of a registered M(ansible.builtin.stat) result for the active
+      binary (for example C(/usr/bin/influxd)) and checks whether it points into O(install_path).
+    - Returns C(true) when the binary exists and the directory of its link source equals
+      O(install_path). Without a link source the path of the file itself is compared.
+  positional: install_path, version
+  options:
+    _input:
+      description: The C(stat) dictionary of an M(ansible.builtin.stat) result (with C(exists), C(path), C(lnk_source)).
+      type: dict
+      required: true
+    install_path:
+      description: Installation directory to compare with, for example C(/opt/influxd/2.8.0) (not the file name).
+      type: str
+      required: true
+    version:
+      description:
+        - Version string; accepted for compatibility, it does not change the result.
+        - Optional since 2.15.0.
+      type: str
+
+EXAMPLES: |
+  - name: Stat the active binary
+    ansible.builtin.stat:
+      path: /usr/bin/influxd
+    register: influxd_bin
+
+  - name: Activate the new version only when it is not linked yet
+    ansible.builtin.file:
+      src: "/opt/influxd/{{ influxd_version }}/influxd"
+      dest: /usr/bin/influxd
+      state: link
+      force: true
+    when: not (influxd_bin.stat | bodsch.core.linked_version('/opt/influxd/' ~ influxd_version, influxd_version))
+
+RETURN:
+  _value:
+    description: C(true) when the binary is linked into O(install_path).
+    type: bool

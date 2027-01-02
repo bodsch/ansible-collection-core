@@ -1,0 +1,72 @@
+---
+DOCUMENTATION:
+  name: dns_lookup
+  version_added: "1.0.0"
+  author:
+    - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
+  short_description: Resolve a host name to its IPv4 and IPv6 addresses.
+  description:
+    - Queries the A and AAAA records of a name and returns the result as a dictionary.
+    - DNS errors (unknown domain, no answer, timeout) do not fail the task; they are reported
+      in the result with C(error=true) and C(error_msg).
+    - Runs on the controller.
+  requirements:
+    - dnspython (on the controller)
+  positional: timeout, dns_resolvers
+  options:
+    _input:
+      description:
+        - Name to resolve.
+        - An empty name or C(None) is returned as an error result.
+      type: str
+      required: true
+    timeout:
+      description: Timeout in seconds for the query; a positive number (a numeric string works too).
+      type: float
+      default: 3
+    dns_resolvers:
+      description:
+        - Nameserver IP addresses to ask.
+        - Without it the system resolvers from C(/etc/resolv.conf) are used.
+      type: list
+      elements: str
+  notes:
+    - Invalid arguments and a missing dnspython fail with an error.
+
+EXAMPLES: |
+  - name: Resolve a host with the system resolvers
+    ansible.builtin.set_fact:
+      vpn_addr: "{{ 'vpn.example.com' | bodsch.core.dns_lookup }}"
+
+  - name: Resolve with an explicit resolver and a short timeout
+    ansible.builtin.set_fact:
+      vpn_addr: "{{ 'vpn.example.com' | bodsch.core.dns_lookup(timeout=1, dns_resolvers=['192.0.2.53']) }}"
+
+  - name: Use the first address
+    ansible.builtin.debug:
+      msg: "{{ vpn_addr.addrs | first }}"
+    when: not vpn_addr.error
+
+RETURN:
+  _value:
+    description: Lookup result.
+    type: dict
+    contains:
+      name:
+        description: The requested name.
+        type: str
+      addrs:
+        description: IPv4 and IPv6 addresses found; empty on errors.
+        type: list
+        elements: str
+      error:
+        description: C(true) when the name could not be resolved.
+        type: bool
+      error_msg:
+        description: Reason of the error; only set when C(error=true).
+        type: str
+    sample:
+      name: instance
+      addrs: []
+      error: true
+      error_msg: No such domain

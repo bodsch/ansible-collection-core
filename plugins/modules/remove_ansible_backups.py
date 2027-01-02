@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python
 # -*- coding: utf-8 -*-
 
 # (c) 2024-2026, Bodo Schulz <bodo@boone-schulz.de>
@@ -21,6 +21,7 @@ import re
 from typing import Dict, List, Optional, Pattern
 
 from ansible.module_utils.basic import AnsibleModule
+from ansible_collections.bodsch.core.plugins.module_utils.module_results import finish
 
 __metaclass__ = type
 
@@ -57,14 +58,28 @@ options:
 
   verbose:
     description:
-      - Reserved for compatibility with existing playbooks.
-      - Currently not used by the module logic.
+      - Has no effect and will be removed in version 3.0.0 of bodsch.core.
+      - Passing it causes a deprecation warning.
     type: bool
     required: false
 
+attributes:
+  check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
+    support: full
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: posix
 notes:
   - The module supports check mode.
-  - Only files matching the expected Ansible backup filename pattern are considered.
+  - Only files matching the Ansible backup filename pattern C(<file>.<pid>.<YYYY-MM-DD@HH:MM:SS>~)
+    (written by C(backup=true)) are considered; the pid is optional.
+  - Backups are grouped by the full original file name and ordered by the timestamp in the name.
+  - If a backup cannot be removed, the others are still removed and the module fails with a list of the errors.
 """
 
 EXAMPLES = r"""
@@ -100,17 +115,24 @@ changed:
   type: bool
   sample: true
 
+msg:
+  description:
+    - Human-readable summary.
+  returned: always
+  type: str
+  sample: "2 backup(s) removed."
+
 removed:
   description:
-    - Removal result payload.
-    - Returns a human-readable message when no matching backups were found.
-    - Returns a dictionary keyed by original file path when backups were removed.
+    - Removed backup files (in check mode, the files that would be removed), keyed by the
+      original file path.
+    - An empty dictionary when nothing was removed (before 2.15.0 the text C(no backups found)).
   returned: always
-  type: raw
+  type: dict
   sample:
     /etc/example.conf:
-      - /etc/example.conf.2024-01-01@12:00:00~
-      - /etc/example.conf.2024-01-02@12:00:00~
+      - /etc/example.conf.4711.2024-01-01@12:00:00~
+      - /etc/example.conf.4712.2024-01-02@12:00:00~
 """
 
 # ---------------------------------------------------------------------------------------
@@ -129,16 +151,17 @@ class RemoveAnsibleBackups(object):
     BACKUP_FILE_PATTERN: Pattern[str] = re.compile(
         r"""
         ^
-        (?P<file_name>.+?)              # Original file name without the backup suffix
+        (?P<file_name>.+?)              # Original file name (e.g. nginx.conf)
+        (?:\.(?P<pid>\d+))?              # PID written by AnsibleModule.backup_local()
         \.
-        .*                              # Optional extension or additional name segment
-        \.
+        (?P<timestamp>
         (?P<year>\d{4})-
         (?P<month>\d{2})-
         (?P<day>\d{2})@
         (?P<hour>\d{2}):
         (?P<minute>\d{2}):
         (?P<second>\d{2})
+        )
         ~
         $
         """,
@@ -158,6 +181,10 @@ class RemoveAnsibleBackups(object):
         self.verbose: Optional[bool] = module.params.get("verbose")
         self.path: str = module.params.get("path")
         self.hold: int = module.params.get("hold")
+        self.errors: List[str] = []
+
+        if self.hold < 0:
+            module.fail_json(msg=f"hold must be 0 or greater, got {self.hold}.")
 
     def run(self) -> Dict[str, object]:
         """
@@ -173,16 +200,29 @@ class RemoveAnsibleBackups(object):
         """
         failed = False
         changed = False
-        removed_result: object = "no backups found"
+        removed_result: Dict[str, List[str]] = {}
+        msg = "No backups to remove."
 
         backups = self.find_backup_files()
         removed = self.remove_backups(backups)
 
+        # Drop groups whose removals all failed.
+        removed = {k: v for k, v in removed.items() if v}
+
         if len(removed) > 0:
             changed = True
             removed_result = removed
+            count = sum(len(v) for v in removed.values())
+            msg = f"{count} backup(s) {'would be ' if self.module.check_mode else ''}removed."
 
-        return dict(failed=failed, changed=changed, removed=removed_result)
+        if self.errors:
+            self.module.fail_json(
+                msg="Some backups could not be removed: " + "; ".join(self.errors),
+                changed=changed,
+                removed=removed_result,
+            )
+
+        return dict(failed=failed, changed=changed, removed=removed_result, msg=msg)
 
     def find_backup_files(self) -> Optional[Dict[str, List[str]]]:
         """
@@ -209,7 +249,13 @@ class RemoveAnsibleBackups(object):
                 if self.BACKUP_FILE_PATTERN.match(filename):
                     matched_files.append(full_path)
 
-        matched_files.sort()
+        # Oldest first by the timestamp in the name (not by path: the pid comes first).
+        matched_files.sort(
+            key=lambda path: (
+                self.BACKUP_FILE_PATTERN.match(os.path.basename(path)).group("timestamp"),
+                path,
+            )
+        )
 
         for backup_file in matched_files:
             file_name = os.path.basename(backup_file)
@@ -270,7 +316,12 @@ class RemoveAnsibleBackups(object):
                     self.module.log(msg=f"CHECK MODE - remove {backup_file}")
                 else:
                     self.module.log(msg=f"  - remove {backup_file}")
-                    os.remove(backup_file)
+                    try:
+                        os.remove(backup_file)
+                    except OSError as exc:
+                        # Go on with the others; run() fails with the collected errors.
+                        self.errors.append(f"{backup_file}: {exc.strerror}")
+                        continue
 
                 removed_backups[original_file].append(backup_file)
 
@@ -289,6 +340,8 @@ def main() -> None:
         verbose=dict(
             type="bool",
             required=False,
+            removed_in_version="3.0.0",
+            removed_from_collection="bodsch.core",
         ),
         path=dict(
             type="path",
@@ -310,7 +363,7 @@ def main() -> None:
     result = module_wrapper.run()
 
     module.log(msg=f"= result: {result}")
-    module.exit_json(**result)
+    finish(module, result)
 
 
 # import module snippets

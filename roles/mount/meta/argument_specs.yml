@@ -1,0 +1,30 @@
+---
+argument_specs:
+  main:
+    short_description: Manage generic mount points.
+    description:
+      - Installs the packages for the used file system types, writes SMB credential files
+        and manages fstab entries and mounts with C(ansible.posix.mount).
+    author:
+      - Bodo Schulz (@bodsch)
+    options:
+      mount_fstab:
+        description: Default fstab file for the entries of O(mount_devices).
+        type: str
+        default: /etc/fstab
+      mount_smb_share:
+        description:
+          - SMB credential files.
+          - Each entry needs C(passwordfile), C(username) and C(password); C(domain) is optional.
+        type: list
+        elements: dict
+        default: []
+      mount_devices:
+        description:
+          - Mount definitions, each passed to C(ansible.posix.mount).
+          - C(source), C(mountpoint) and C(fstype) are required; C(opts), C(state), C(dump),
+            C(passno) and C(fstab) are optional (see the README).
+        type: list
+        elements: dict
+        default: []
+...

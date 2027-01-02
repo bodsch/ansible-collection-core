@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python
 # -*- coding: utf-8 -*-
 
 # (c) 2023-2026, Bodo Schulz <bodo@boone-schulz.de>
@@ -7,6 +7,7 @@
 
 from __future__ import absolute_import, print_function
 
+import os
 import re
 from typing import (
     Any,
@@ -21,6 +22,7 @@ from typing import (
 )
 
 from ansible.module_utils.basic import AnsibleModule
+from ansible_collections.bodsch.core.plugins.module_utils.module_results import finish
 
 __metaclass__ = type
 
@@ -41,7 +43,9 @@ description:
   - Idempotency is determined without making changes first - C(pacman --query) is used
     to detect already installed packages and C(yay --query --upgrades) to detect
     available updates. Only packages that actually need an action are passed to C(yay).
-  - Package removal is performed with C(yay --remove).
+  - Package removal is performed with C(yay --remove --recursive). Dependencies no longer needed
+    are removed too, packages that depend on a removed one are not. If there are any, the
+    removal fails.
 
 options:
   state:
@@ -80,6 +84,9 @@ options:
 
 notes:
   - This module does not support check mode.
+  - Whether a package is installed is checked with C(pacman --deptest), so names that
+    are provided by another package (for example C(sh) by C(bash)) count as installed.
+  - A package group counts as installed when all of its members are installed.
   - C(yay) refuses to run as the C(root) user. The module is intended to run as a
     non-root build user, for example via C(become_user).
   - The build user must be allowed to install and remove packages, which C(yay)
@@ -94,7 +101,15 @@ requirements:
 
 attributes:
   check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
     support: none
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: archlinux
 """
 
 EXAMPLES = r"""
@@ -196,7 +211,6 @@ class AnsibleModuleLike(Protocol):
         Returns:
             Absolute path to the executable, or None if not found and not required.
         """
-        ...
 
     def run_command(
         self, args: Sequence[str], check_rc: bool = True
@@ -211,7 +225,6 @@ class AnsibleModuleLike(Protocol):
         Returns:
             Tuple ``(rc, stdout, stderr)``.
         """
-        ...
 
     def log(self, msg: str = "", **kwargs: Any) -> None:
         """
@@ -221,11 +234,8 @@ class AnsibleModuleLike(Protocol):
             msg: Message text.
             **kwargs: Additional structured log fields (module dependent).
         """
-        ...
 
 
-# "pacman --query" prints one "<name> <version>" pair per line.
-_PACMAN_Q_RE = re.compile(r"^(?P<name>\S+)\s+(?P<ver>\S+)\s*$")
 # "yay --query --upgrades" prints "<name> <oldver> -> <newver>" per upgradable package.
 _YAY_QU_RE = re.compile(r"^(?P<name>\S+)\s+\S+\s+->\s+\S+")
 
@@ -342,7 +352,7 @@ class Yay:
         args: List[str] = [
             self.yay_binary or "yay",
             "--remove",
-            "--cascade",
+            # no --cascade: packages depending on these are not removed silently.
             "--recursive",
             "--noconfirm",
         ] + to_remove
@@ -390,27 +400,54 @@ class Yay:
 
     def _query_installed(self, names: Sequence[str]) -> Set[str]:
         """
-        Return the subset of ``names`` that pacman reports as installed.
+        Return the subset of ``names`` that is installed.
 
-        A single "pacman --query <names...>" call prints the installed packages to
-        stdout and reports missing ones via a non-zero return code; the latter is
-        expected and not treated as an error.
+        "pacman --deptest <names...>" prints the names that are not satisfied and also
+        resolves provides (C(sh) is satisfied by C(bash)); C(pacman --query sh) would
+        print C(bash) instead. A non-zero return code only means that some are missing.
         """
         self.module.log(f"Yay::_query_installed(names: {names})")
 
         if not names:
             return set()
 
-        args: List[str] = [self.pacman_binary or "pacman", "--query"] + list(names)
+        args: List[str] = [self.pacman_binary or "pacman", "--deptest"] + list(names)
         _rc, out, _err = self._exec(args, check=False)
 
-        installed: Set[str] = set()
-        for line in out.splitlines():
-            m = _PACMAN_Q_RE.match(line.strip())
-            if m:
-                installed.add(m.group("name"))
+        missing = {line.strip() for line in out.splitlines() if line.strip()}
+        installed = {name for name in names if name not in missing}
 
-        return installed
+        # --deptest does not know groups: a group counts as installed when all members are.
+        return installed | self._installed_groups(sorted(missing))
+
+    def _installed_groups(self, names: Sequence[str]) -> Set[str]:
+        """
+        Return the subset of ``names`` that are package groups with all members installed.
+
+        "pacman --sync --groups <names...>" prints "<group> <member>" per member and only
+        complains (rc 1) about names that are no group.
+        """
+        if not names:
+            return set()
+
+        args: List[str] = [self.pacman_binary or "pacman", "--sync", "--groups"] + list(names)
+        _rc, out, _err = self._exec(args, check=False)
+
+        members: Dict[str, List[str]] = {}
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) == 2:
+                members.setdefault(parts[0], []).append(parts[1])
+
+        if not members:
+            return set()
+
+        all_members = sorted({m for group in members.values() for m in group})
+        args = [self.pacman_binary or "pacman", "--deptest"] + all_members
+        _rc, out, _err = self._exec(args, check=False)
+        missing = {line.strip() for line in out.splitlines() if line.strip()}
+
+        return {group for group, group_members in members.items() if not missing.intersection(group_members)}
 
     def _query_upgradable(self, names: Sequence[str]) -> Set[str]:
         """
@@ -480,12 +517,17 @@ def main() -> None:
         supports_check_mode=False,
     )
 
+    if os.geteuid() == 0:
+        module.fail_json(
+            msg="yay refuses to run as root: run the task as a non-root build user (become_user)."
+        )
+
     yay = Yay(module)
     result = yay.run()
 
     module.log(msg=f"= result: {result}")
 
-    module.exit_json(**result)
+    finish(module, result)
 
 
 # import module snippets

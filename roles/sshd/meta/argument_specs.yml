@@ -1,0 +1,27 @@
+---
+argument_specs:
+  main:
+    short_description: Configure the OpenSSH server and client.
+    description:
+      - Installs and configures the OpenSSH server (C(/etc/ssh/sshd_config)) and the
+        system-wide client configuration (C(/etc/ssh/ssh_config)).
+    author:
+      - Bodo Schulz (@bodsch)
+    options:
+      sshd_config:
+        description:
+          - Server settings, merged recursively into the role defaults (C(sshd_defaults_config)).
+          - Keys are written in snake_case and translated to the sshd keywords
+            (for example C(permit_root_login) to C(PermitRootLogin)); empty values are not written.
+          - See the README for all keys.
+        type: dict
+        default: {}
+      ssh_config:
+        description:
+          - Host blocks for C(/etc/ssh/ssh_config), each a mapping with a C(host) key.
+          - Merged with the role defaults (C(ssh_defaults_config)) by C(host); an own block replaces
+            the default block with the same C(host).
+          - An empty value (C({}) or C([])) means no own blocks.
+        type: raw
+        default: {}
+...

@@ -1,4 +1,3 @@
-#!/usr/bin/python3
 # -*- coding: utf-8 -*-
 
 # (c) 2020-2025, Bodo Schulz <bodo@boone-schulz.de>
@@ -279,14 +278,26 @@ class Deb822RepoManager:
 
         if check_mode:
             return True, "check_mode: would run apt-get update"
-        rc, out, err = self._m.run_command(
-            ["apt-get", "update"],
-            check_rc=False,
-            environ_update={"DEBIAN_FRONTEND": "noninteractive"},
-        )
+        rc, out, err = self.run_apt_update()
         if rc != 0:
             self._m.fail_json(msg=f"apt-get update failed (rc={rc}): {err or out}")
         return True, out.strip()
+
+    def run_apt_update(self) -> Tuple[int, str, str]:
+        """
+        Run ``apt-get update`` non-interactively and return its result without failing.
+
+        Fails the module only if ``apt-get`` is not installed.
+
+        Returns:
+            Tuple ``(rc, stdout, stderr)``.
+        """
+        apt_get = self._m.get_bin_path("apt-get", True)
+        return self._m.run_command(
+            [apt_get, "update"],
+            check_rc=False,
+            environ_update={"DEBIAN_FRONTEND": "noninteractive"},
+        )
 
     def remove_key(
         self,
@@ -423,6 +434,15 @@ class Deb822RepoManager:
             msg=f"Unsupported key.method={method!r}. Use one of: none, download, deb."
         )
 
+    def _bin(self, name: str) -> str:
+        """
+        Absolute path of a required tool (apt-get, dpkg-deb, dpkg-query, gpg).
+
+        Fails the module with "Failed to find required executable" instead of a raw
+        "No such file or directory" from run_command.
+        """
+        return self._m.get_bin_path(name, True) or name
+
     def _dpkg_owns_path(self, path: str) -> Optional[str]:
         """
         Determine which dpkg package owns a given file path.
@@ -435,14 +455,17 @@ class Deb822RepoManager:
         """
         self._m.log(f"Deb822RepoManager::_dpkg_owns_path(path: {path})")
 
-        rc, out, _ = self._m.run_command(["dpkg-query", "-S", path], check_rc=False)
+        rc, out, _err = self._m.run_command([self._bin("dpkg-query"), "-S", path], check_rc=False)
         if rc != 0:
             return None
 
         # Format examples:
         #   debsuryorg-archive-keyring:amd64: /usr/share/keyrings/debsuryorg-archive-keyring.gpg
         #   somepkg: /etc/apt/keyrings/some.gpg
+        #   diversion by dash from: /bin/sh      (skipped: not an owner)
         for line in (ln.strip() for ln in out.splitlines() if ln.strip()):
+            if line.startswith("diversion by "):
+                continue
             pkg_part = line.split(": ", 1)[0].strip()  # keeps optional ":amd64"
             if pkg_part:
                 return pkg_part
@@ -461,7 +484,7 @@ class Deb822RepoManager:
         self._m.log(f"Deb822RepoManager::_apt_remove_package(pkg_name: {pkg_name})")
 
         rc, out, err = self._m.run_command(
-            ["apt-get", "-y", "remove", pkg_name],
+            [self._bin("apt-get"), "-y", "remove", pkg_name],
             check_rc=False,
             environ_update={"DEBIAN_FRONTEND": "noninteractive"},
         )
@@ -535,14 +558,17 @@ class Deb822RepoManager:
             self._safe_unlink(tmp_raw)
             if tmp_final != tmp_raw:
                 self._safe_unlink(tmp_final)
-            self._ensure_mode(dest, file_mode, check_mode=check_mode)
+            mode_changed = self._ensure_mode(dest, file_mode, check_mode=check_mode)
             return KeyResult(
-                changed=False,
+                changed=mode_changed,
                 key_path=dest,
                 deb_path=None,
                 package_name=None,
                 package_version=None,
-                messages=tuple(messages + ["key unchanged"]),
+                messages=tuple(
+                    messages
+                    + (["key unchanged, mode updated"] if mode_changed else ["key unchanged"])
+                ),
             )
 
         if check_mode:
@@ -606,24 +632,30 @@ class Deb822RepoManager:
         file_mode = self._parse_mode(key_cfg.get("mode", "0644"))
         checksum = key_cfg.get("checksum")
 
-        # Ensure deb file on disk (idempotent by hash compare)
-        deb_changed = self._ensure_downloaded_file(
-            url=url,
-            dest=deb_path,
-            mode=file_mode,
-            checksum=checksum,
-            check_mode=check_mode,
-        )
-
-        # Extract package metadata from deb
-        pkg_name, pkg_ver = self._dpkg_deb_fields(deb_path)
+        if check_mode:
+            # Nothing is written in check mode: read the package metadata from the
+            # downloaded temp file instead of a deb_path that may not exist yet.
+            tmp, tmp_sha = self._download_to_temp(url=url, checksum=checksum)
+            try:
+                deb_changed = not (
+                    os.path.exists(deb_path) and self._sha256_file(deb_path) == tmp_sha
+                ) or self._ensure_mode(deb_path, file_mode, check_mode=True)
+                pkg_name, pkg_ver, keyring_path = self._deb_metadata(tmp, key_cfg)
+            finally:
+                self._safe_unlink(tmp)
+        else:
+            # Ensure deb file on disk (idempotent by hash compare)
+            deb_changed = self._ensure_downloaded_file(
+                url=url,
+                dest=deb_path,
+                mode=file_mode,
+                checksum=checksum,
+                check_mode=False,
+            )
+            pkg_name, pkg_ver, keyring_path = self._deb_metadata(deb_path, key_cfg)
 
         installed_ver = self._dpkg_query_version(pkg_name)
         needs_install = (installed_ver is None) or (installed_ver != pkg_ver)
-
-        keyring_path = key_cfg.get("deb_keyring_path")
-        if not keyring_path:
-            keyring_path = self._find_keyring_path_in_deb(deb_path)
 
         msgs: List[str] = []
         if deb_changed:
@@ -647,7 +679,7 @@ class Deb822RepoManager:
                 )
 
             rc, out, err = self._m.run_command(
-                ["apt-get", "-y", "install", deb_path],
+                [self._bin("apt-get"), "-y", "install", deb_path],
                 check_rc=False,
                 environ_update={"DEBIAN_FRONTEND": "noninteractive"},
             )
@@ -675,6 +707,20 @@ class Deb822RepoManager:
             package_version=pkg_ver,
             messages=tuple(msgs + ["install not required"]),
         )
+
+    def _deb_metadata(
+        self, deb_file: str, key_cfg: Mapping[str, Any]
+    ) -> Tuple[str, str, str]:
+        """
+        Return package name, version and keyring path of a keyring ``.deb``.
+
+        The keyring path is ``key_cfg.deb_keyring_path`` or, if unset, read from the package contents.
+        """
+        pkg_name, pkg_ver = self._dpkg_deb_fields(deb_file)
+        keyring_path = key_cfg.get("deb_keyring_path") or self._find_keyring_path_in_deb(
+            deb_file
+        )
+        return pkg_name, pkg_ver, keyring_path
 
     # -------------------------
     # Helpers: download / files
@@ -724,19 +770,17 @@ class Deb822RepoManager:
             check_mode: If True, do not write any files.
 
         Returns:
-            True if the destination would change/changed, otherwise False.
+            True if the destination's content or mode would change/changed, otherwise False.
         """
         self._m.log(
             f"Deb822RepoManager::_ensure_downloaded_file(url: {url}, dest: {dest}, mode: {mode}, checksum: {checksum}, check_mode: {check_mode})"
         )
 
-        tmp, _ = self._download_to_temp(url=url, checksum=checksum)
+        tmp, tmp_sha = self._download_to_temp(url=url, checksum=checksum)
         # Compare hash to dest
-        tmp_sha = self._sha256_file(tmp)
         if os.path.exists(dest) and self._sha256_file(dest) == tmp_sha:
             self._safe_unlink(tmp)
-            self._ensure_mode(dest, mode, check_mode=check_mode)
-            return False
+            return self._ensure_mode(dest, mode, check_mode=check_mode)
 
         if check_mode:
             self._safe_unlink(tmp)
@@ -808,7 +852,7 @@ class Deb822RepoManager:
             check_mode: If True, do not write any files.
 
         Returns:
-            True if the file would change/changed, otherwise False.
+            True if the content or the mode would change/changed, otherwise False.
         """
         self._m.log(
             f"Deb822RepoManager::_ensure_file_contents(dest: {dest}, data, mode: {mode}, check_mode: {check_mode})"
@@ -823,8 +867,7 @@ class Deb822RepoManager:
                 self._m.fail_json(msg=f"Failed to read {dest}: {exc!s}")
 
         if current == data:
-            self._ensure_mode(dest, mode, check_mode=check_mode)
-            return False
+            return self._ensure_mode(dest, mode, check_mode=check_mode)
 
         if check_mode:
             return True
@@ -870,7 +913,7 @@ class Deb822RepoManager:
 
         self._ensure_mode(dest, mode, check_mode=False)
 
-    def _ensure_mode(self, path: str, mode: int, *, check_mode: bool) -> None:
+    def _ensure_mode(self, path: str, mode: int, *, check_mode: bool) -> bool:
         """
         Ensure a file has the desired permission bits.
 
@@ -878,25 +921,29 @@ class Deb822RepoManager:
             path: File path.
             mode: File permissions mode (octal int).
             check_mode: If True, do not chmod, only evaluate.
+
+        Returns:
+            True if the mode was changed (or would be changed in check mode), otherwise False.
         """
         self._m.log(
             f"Deb822RepoManager::_ensure_mode(path: {path}, mode: {mode}, check_mode: {check_mode})"
         )
 
         if not os.path.exists(path):
-            return
+            return False
         try:
             st = os.stat(path)
         except OSError:
-            return
+            return False
         if (st.st_mode & 0o777) == mode:
-            return
+            return False
         if check_mode:
-            return
+            return True
         try:
             os.chmod(path, mode)
         except OSError as exc:
             self._m.fail_json(msg=f"Failed to chmod {path} to {oct(mode)}: {exc!s}")
+        return True
 
     def _sha256_file(self, path: str) -> str:
         """
@@ -976,7 +1023,7 @@ class Deb822RepoManager:
             The module will call ``fail_json`` if gpg fails.
         """
         rc, out, err = self._m.run_command(
-            ["gpg", "--dearmor", "--yes", "--output", dst, src],
+            [self._bin("gpg"), "--dearmor", "--yes", "--output", dst, src],
             check_rc=False,
         )
         if rc != 0:
@@ -994,7 +1041,7 @@ class Deb822RepoManager:
             The module will call ``fail_json`` if gpg fails or the output does not contain a public key.
         """
         rc, out, err = self._m.run_command(
-            ["gpg", "--show-keys", "--with-colons", path],
+            [self._bin("gpg"), "--show-keys", "--with-colons", path],
             check_rc=False,
         )
         if rc != 0:
@@ -1024,7 +1071,7 @@ class Deb822RepoManager:
         self._m.log(f"Deb822RepoManager::_dpkg_deb_fields(deb_path: {deb_path})")
 
         _cmd: List[str]
-        _cmd = ["dpkg-deb", "--field", deb_path, "Package", "Version"]
+        _cmd = [self._bin("dpkg-deb"), "--field", deb_path, "Package", "Version"]
 
         rc, out, err = self._m.run_command(
             _cmd,
@@ -1062,7 +1109,7 @@ class Deb822RepoManager:
         self._m.log(f"Deb822RepoManager::_dpkg_query_version(pkg_name: {pkg_name})")
 
         _cmd: List[str]
-        _cmd = ["dpkg-query", "--show", "-f=${Version}", pkg_name]
+        _cmd = [self._bin("dpkg-query"), "--show", "-f=${Version}", pkg_name]
 
         rc, out, err = self._m.run_command(
             _cmd,
@@ -1080,7 +1127,7 @@ class Deb822RepoManager:
         """
         Determine a likely keyring file path contained in a ``.deb`` package.
 
-        The method scans the package file list for ``.gpg`` files under typical keyring directories
+        The method scans the package file list for ``.gpg`` / ``.asc`` files under typical keyring directories
         and chooses a stable, preferred candidate.
 
         Args:
@@ -1092,7 +1139,7 @@ class Deb822RepoManager:
         Raises:
             The module will call ``fail_json`` if no suitable keyring path can be determined.
         """
-        rc, out, err = self._m.run_command(["dpkg-deb", "-c", deb_path], check_rc=False)
+        rc, out, err = self._m.run_command([self._bin("dpkg-deb"), "-c", deb_path], check_rc=False)
         if rc != 0:
             self._m.fail_json(msg=f"dpkg-deb -c failed for {deb_path}: {err or out}")
 
@@ -1102,7 +1149,7 @@ class Deb822RepoManager:
             if not parts:
                 continue
             p = parts[-1]
-            if p.endswith(".gpg") and (
+            if p.endswith((".gpg", ".asc")) and (
                 p.startswith("./usr/share/keyrings/")
                 or p.startswith("./etc/apt/keyrings/")
             ):
@@ -1114,9 +1161,13 @@ class Deb822RepoManager:
                     "Set key.deb_keyring_path explicitly."
                 )
             )
-        # Prefer /usr/share/keyrings
+        # Prefer /usr/share/keyrings, then binary (.gpg) over armored (.asc) keyrings.
         candidates.sort(
-            key=lambda x: (0 if x.startswith("/usr/share/keyrings/") else 1, x)
+            key=lambda x: (
+                0 if x.startswith("/usr/share/keyrings/") else 1,
+                0 if x.endswith(".gpg") else 1,
+                x,
+            )
         )
         return candidates[0]
 

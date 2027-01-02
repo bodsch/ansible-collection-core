@@ -1,0 +1,39 @@
+---
+DOCUMENTATION:
+  name: merge_lists
+  version_added: "2.4.0"
+  author:
+    - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
+  short_description: Merge ssh_config Host blocks into the defaults by host.
+  description:
+    - Returns the blocks of O(data) first, in their order (ssh_config uses the first match),
+      followed by the default blocks whose C(host) is not defined in O(data).
+    - A block of O(data) replaces the default block with the same C(host) completely.
+    - Neither argument is changed.
+  positional: data
+  options:
+    _input:
+      description: Default Host blocks; every entry needs a C(host) key.
+      type: list
+      elements: dict
+      required: true
+    data:
+      description:
+        - Own Host blocks; every entry needs a C(host) key.
+        - An empty value (C([]), C({}), C(None)) means no own blocks.
+      type: list
+      elements: dict
+      required: true
+  notes:
+    - Entries without C(host) fail with an error.
+
+EXAMPLES: |
+  - name: Host blocks for ssh_config
+    ansible.builtin.set_fact:
+      ssh_config_merged: "{{ ssh_defaults_config | bodsch.core.merge_lists(ssh_config) }}"
+
+RETURN:
+  _value:
+    description: Own blocks followed by the remaining default blocks.
+    type: list
+    elements: dict

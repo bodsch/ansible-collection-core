@@ -45,116 +45,8 @@ display = Display()
 
 REMOTE_WORKER_MODULE = "bodsch.core.deploy_and_activate_remote"
 
-DOCUMENTATION = r"""
----
-module: deploy_and_activate
-short_description: Deploy binaries into a versioned directory and activate them via symlinks (action plugin)
-description:
-  - Controller-side action plugin that orchestrates a remote worker module.
-  - Supports controller-local sources (C(remote_src=false)) via controller->remote staging.
-  - Supports remote-local sources (C(remote_src=true)) where binaries already exist on the target host.
-options:
-  install_dir:
-    description:
-      - Versioned installation directory on the target host.
-    type: path
-    required: true
-  src_dir:
-    description:
-      - Directory containing extracted binaries.
-      - For C(remote_src=false) this path is on the controller.
-      - For C(remote_src=true) this path is on the target host.
-    type: path
-    required: true
-  remote_src:
-    description:
-      - If true, C(src_dir) is on the remote host (remote->remote copy).
-      - If false, C(src_dir) is on the controller (controller->remote staging).
-    type: bool
-    default: false
-  link_dir:
-    description:
-      - Directory where activation symlinks are created on the target host.
-    type: path
-    default: /usr/bin
-  items:
-    description:
-      - List of binaries to deploy.
-      - Each item supports C(name) (required), optional C(src), optional C(link_name), optional C(capability).
-    type: list
-    elements: dict
-    required: true
-  activation_name:
-    description:
-      - Item name or link_name used to determine "activated" status (worker module feature).
-    type: str
-    required: false
-  owner:
-    description:
-      - Owner name or uid for deployed binaries.
-    type: str
-    required: false
-  group:
-    description:
-      - Group name or gid for deployed binaries.
-    type: str
-    required: false
-  mode:
-    description:
-      - File mode for deployed binaries (octal string).
-    type: str
-    default: "0755"
-  cleanup_on_failure:
-    description:
-      - Remove install_dir if an exception occurs during apply.
-    type: bool
-    default: true
-author:
-  - "Bodsch Core Collection"
-notes:
-  - This is an action plugin. It delegates actual deployment work to C(bodsch.core.deploy_and_activate_remote).
-"""
-
-EXAMPLES = r"""
-- name: Deploy from controller cache (remote_src=false)
-  bodsch.core.deploy_and_activate:
-    remote_src: false
-    src_dir: "/home/bodsch/.cache/ansible/logstream_exporter/1.0.0"
-    install_dir: "/usr/local/opt/logstream_exporter/1.0.0"
-    link_dir: "/usr/bin"
-    owner: "logstream-exporter"
-    group: "logstream-exporter"
-    mode: "0755"
-    items:
-      - name: "logstream-exporter"
-        capability: "cap_net_raw+ep"
-
-- name: Deploy from remote extracted directory (remote_src=true)
-  bodsch.core.deploy_and_activate:
-    remote_src: true
-    src_dir: "/var/cache/ansible/logstream_exporter/1.0.0"
-    install_dir: "/usr/local/opt/logstream_exporter/1.0.0"
-    items:
-      - name: "logstream-exporter"
-"""
-
-RETURN = r"""
-changed:
-  description: Whether anything changed (as reported by the remote worker module).
-  type: bool
-activated:
-  description: Whether the activation symlink points into install_dir (worker module result).
-  type: bool
-needs_update:
-  description: Whether changes would be required (in probe/check mode output).
-  type: bool
-plan:
-  description: Per-item plan (in probe/check mode output).
-  type: dict
-details:
-  description: Per-item change details (in apply output).
-  type: dict
-"""
+# DOCUMENTATION, EXAMPLES and RETURN live in plugins/modules/deploy_and_activate.py,
+# where ansible-doc and ansible-test look for the documentation of an action plugin.
 
 
 class ItemSpec(TypedDict, total=False):
@@ -260,6 +152,22 @@ class ActionModule(ActionBase):
         )
         display.vv(f"= result: {remote}")
         return remote
+
+    def _remote_path_exists(
+        self,
+        *,
+        tmp: Optional[str],
+        task_vars: Mapping[str, Any],
+        path: str,
+    ) -> bool:
+        """Return True if ``path`` exists on the remote host."""
+        result = self._execute_module(
+            module_name="ansible.builtin.stat",
+            module_args={"path": path, "get_checksum": False},
+            task_vars=dict(task_vars),
+            tmp=tmp,
+        )
+        return bool((result.get("stat") or {}).get("exists", False))
 
     def _ensure_remote_dir(
         self,
@@ -397,14 +305,18 @@ class ActionModule(ActionBase):
         if task_vars is None:
             task_vars = {}
 
-        _ = super().run(tmp, task_vars)
+        super().run(tmp, task_vars)
         args: Dict[str, Any] = self._task.args.copy()
 
         remote_src = bool(args.get("remote_src", False))
         install_dir = str(args["install_dir"])
         link_dir = str(args.get("link_dir", "/usr/bin"))
         src_dir = args.get("src_dir")
-        mode = str(args.get("mode", "0755"))
+        mode = args.get("mode", "0755")
+        if isinstance(mode, int) and not isinstance(mode, bool):
+            # An unquoted YAML 0644 is the int 420; str() would give "420", read as 0o420.
+            mode = f"{mode:04o}"
+        mode = str(mode)
         owner = args.get("owner")
         group = args.get("group")
         cleanup_on_failure = bool(args.get("cleanup_on_failure", True))
@@ -446,9 +358,9 @@ class ActionModule(ActionBase):
         display.vv(f" - probe_args         : {probe_args}")
         probe = self._probe_remote(tmp=tmp, task_vars=task_vars, module_args=probe_args)
 
-        # Check mode: never change.
-        if bool(task_vars.get("ansible_check_mode", False)):
-            probe["changed"] = False
+        # Check mode: change nothing, but predict the change.
+        if self._play_context.check_mode:
+            probe["changed"] = bool(probe.get("needs_update", False))
             return probe
 
         # Early exit if nothing to do.
@@ -460,8 +372,13 @@ class ActionModule(ActionBase):
         stage_dir: Optional[str] = None
         stage_created_by_us = False
 
+        # Only an install_dir created by this run may be removed on failure.
+        install_dir_existed = self._remote_path_exists(tmp=tmp, task_vars=task_vars, path=install_dir)
+
         try:
-            self._ensure_remote_dir(tmp=tmp, task_vars=task_vars, path=install_dir)
+            # install_dir is created by the worker module, not here: then the worker
+            # knows it created the directory and removes it itself when it fails
+            # (cleanup_on_failure); a failed worker run is a result, not an exception.
 
             if remote_src:
                 apply_args = dict(probe_args)
@@ -540,7 +457,7 @@ class ActionModule(ActionBase):
             )
 
         except Exception:
-            if cleanup_on_failure:
+            if cleanup_on_failure and not install_dir_existed:
                 # self._remove_tmp_path(remote_stage_dir)
                 try:
                     self._execute_module(

@@ -1,4 +1,3 @@
-#!/usr/bin/python3
 # -*- coding: utf-8 -*-
 
 # (c) 2012, Michael DeHaan <michael.dehaan@gmail.com>
@@ -20,23 +19,39 @@ from ansible.utils.display import Display
 __metaclass__ = type
 
 DOCUMENTATION = """
-    name: fileglob
-    author: Bodo Schulz
-    version_added: "1.0.4"
+    name: file_glob
+    author: Bodo Schulz (@bodsch)
+    version_added: "1.0.0"
     short_description: list files matching a pattern
     description:
         - Find all files in a directory tree that match a pattern (recursively).
+        - Searched are the C(templates/) and C(files/) directories below every entry of
+          C(ansible_search_path) (or the playbook directory) and below O(search_path).
     options:
       _terms:
         required: False
-        description: File extension on which a comparison is to take place.
+        description: File extension on which a comparison is to take place (for example C(.tpl)).
         type: str
       search_path:
         required: False
-        description: A list of additional directories to be searched.
+        description:
+          - A list of additional directories to be searched, relative to C(role_path).
+          - Read from the variable C(search_path), not from a lookup keyword.
         type: list
+        elements: str
         default: []
-        version_added: "1.0.4"
+        version_added: "1.0.0"
+        vars:
+          - name: search_path
+      search_regex:
+        required: False
+        description:
+          - Only return files whose name matches this regular expression.
+          - Read from the variable C(search_regex), not from a lookup keyword.
+        type: str
+        version_added: "1.0.0"
+        vars:
+          - name: search_regex
     notes:
       - Patterns are only supported on files, not directory/paths.
       - Matching is against local system files on the Ansible controller.

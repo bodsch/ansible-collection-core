@@ -1,5 +1,3 @@
-#!/usr/bin/python3
-
 # (c) 2020-2023, Bodo Schulz <bodo@boone-schulz.de>
 # Apache-2.0 (see LICENSE or https://opensource.org/license/apache-2-0)
 # SPDX-License-Identifier: Apache-2.0
@@ -19,6 +17,8 @@ display = Display()
 
 
 class FilterModule:
+    """Type helpers: type, config_bool, string_to_list."""
+
     def filters(self):
         return {
             "type": self.var_type,
@@ -28,7 +28,8 @@ class FilterModule:
 
     def var_type(self, value):
         """
-        Liefert kanonische Python-Typnamen: str, int, float, bool, list, tuple, set, dict, NoneType.
+        Liefert Typnamen: string, bytes, bytearray, bool, int, float, list, tuple, set, dict, NoneType.
+        Strings ergeben C(string) (nicht C(str)); Rollen prüfen auf diesen Wert.
         Fällt bei fremden/Wrapper-Typen auf die jeweilige ABC-Kategorie zurück.
         """
         # None
@@ -83,32 +84,26 @@ class FilterModule:
 
     def config_bool_as_string(self, data, true_as="yes", false_as="no"):
         """
-        return string for boolean
+        Return O(true_as) / O(false_as) for a boolean; any other value is returned unchanged.
+
+        Example: C({{ value | bodsch.core.config_bool(true_as='on', false_as='off') }})
         """
-        # display.vv(f"bodsch.core.config_bool({data}, {type(data)}, {true_as}, {false_as})")
-
-        result = false_as
-
         if isinstance(data, bool):
-            result = true_as if data else false_as
+            return true_as if data else false_as
 
-        if type(data) is None:
-            result = False
-        elif type(data) is bool:
-            result = true_as if data else false_as
-        else:
-            result = data
-
-        return result
+        return data
 
     def string_to_list(self, data):
-        """ """
+        """
+        Wrap a string or int in a list, return a list unchanged and anything else as [].
+        Booleans count as "anything else" (in Python they are ints, but not values to wrap).
+        """
         # display.vv(f"bodsch.core.string_to_list({data})")
 
         result = []
         if isinstance(data, str):
             result.append(data)
-        elif isinstance(data, int):
+        elif isinstance(data, int) and not isinstance(data, bool):
             result.append(str(data))
         elif isinstance(data, list):
             result = data

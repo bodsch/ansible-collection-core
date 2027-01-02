@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python
 # -*- coding: utf-8 -*-
 
 # (c) 2024-2026, Bodo Schulz <bodo@boone-schulz.de>
@@ -21,14 +21,14 @@ from typing import Any, Dict, List, Optional
 
 from ansible.module_utils.basic import AnsibleModule
 from ansible_collections.bodsch.core.plugins.module_utils.easyrsa import EasyRSA
-from ansible_collections.bodsch.core.plugins.module_utils.module_results import results
+from ansible_collections.bodsch.core.plugins.module_utils.module_results import finish, results
 
 # ---------------------------------------------------------------------------------------
 
 DOCUMENTATION = r"""
 ---
 module: easyrsa
-version_added: "1.1.3"
+version_added: "2.0.0"
 author:
   - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
 
@@ -46,7 +46,8 @@ requirements:
   - easyrsa
 
 notes:
-  - This module does not support check mode.
+  - In check mode nothing is executed; the result lists which steps would run, judged by the
+    files in the PKI (C(ca.crt), C(crl.pem), C(reqs/<server>.req), C(issued/<server>.crt), C(dh.pem)).
   - The module executes multiple EasyRSA steps in a fixed order and stops on
     the first failed step.
   - If O(force=true) is set and the PKI directory exists, it will be removed
@@ -59,7 +60,7 @@ options:
       - Certificates, keys, requests, and related PKI artifacts are stored in
         this directory.
     required: false
-    type: str
+    type: path
 
   force:
     description:
@@ -72,37 +73,54 @@ options:
   req_cn_ca:
     description:
       - Common Name to use when creating the certificate authority.
+      - Required when the CA does not exist yet.
     required: false
     type: str
 
   req_cn_server:
     description:
       - Common Name to use when generating the server certificate request.
-    required: false
+      - Also the file name of the request and certificate (C(reqs/<name>.req), C(issued/<name>.crt)).
+    required: true
     type: str
 
   ca_keysize:
     description:
       - RSA key size in bits for the certificate authority key.
+      - Only used when a new CA is built.
     required: false
     type: int
+    default: 4096
 
   dh_keysize:
     description:
-      - RSA key size in bits for Diffie-Hellman parameter generation.
+      - Size in bits of the Diffie-Hellman parameters.
     required: false
     type: int
+    default: 2048
 
   working_dir:
     description:
       - Working directory used before executing EasyRSA operations.
       - If omitted, the current process working directory is used.
     required: false
-    type: str
+    type: path
+
+attributes:
+  check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
+    support: full
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: posix
 """
 
 EXAMPLES = r"""
-- name: Initialize a complete EasyRSA PKI
+- name: Initialize a complete EasyRSA PKI (idempotent, existing steps are skipped)
   bodsch.core.easyrsa:
     pki_dir: "{{ openvpn_easyrsa.directory }}/pki"
     req_cn_ca: "{{ openvpn_certificate.req_cn_ca }}"
@@ -110,17 +128,15 @@ EXAMPLES = r"""
     ca_keysize: 4096
     dh_keysize: "{{ openvpn_diffie_hellman_keysize }}"
     working_dir: "{{ openvpn_easyrsa.directory }}"
-    force: true
   register: easyrsa_result
 
-- name: Create PKI without removing an existing directory
+- name: Rebuild the PKI from scratch (destroys the CA and all issued certificates)
   bodsch.core.easyrsa:
     pki_dir: "/etc/openvpn/easy-rsa/pki"
     req_cn_ca: "Example-CA"
     req_cn_server: "vpn.example.org"
-    ca_keysize: 4096
-    dh_keysize: 2048
     working_dir: "/etc/openvpn/easy-rsa"
+    force: true
 
 - name: Show EasyRSA execution state
   ansible.builtin.debug:
@@ -135,6 +151,12 @@ changed:
   type: bool
   sample: true
 
+msg:
+  description:
+    - The failed step and its error message.
+  returned: when failed
+  type: str
+  sample: "EasyRSA step 'gen-req' failed: ..."
 failed:
   description:
     - Indicates whether the module execution failed.
@@ -223,10 +245,11 @@ class EasyRsa:
             Final Ansible result dictionary containing C(changed), C(failed),
             and C(state).
         """
-        result_state: List[Dict[str, Dict[str, Any]]] = []
-
         if self.working_dir:
             os.chdir(self.working_dir)
+
+        if self.module.check_mode:
+            return self._predict()
 
         if self.force and self.pki_dir and os.path.isdir(self.pki_dir):
             shutil.rmtree(self.pki_dir)
@@ -251,6 +274,62 @@ class EasyRsa:
             ("gen-dh", ersa.gen_dh),
         ]
 
+        return self._run_steps(steps)
+
+    def _predict(self) -> Dict[str, Any]:
+        """
+        Check mode: report which steps would run, from the files in the PKI.
+
+        Nothing is executed. With C(force) every step would run (the PKI is rebuilt).
+        A missing CA without C(req_cn_ca) fails as the real run would.
+        """
+        ersa = EasyRSA(
+            module=self.module,
+            force=self.force,
+            pki_dir=self.pki_dir,
+            req_cn_ca=self.req_cn_ca,
+            req_cn_server=self.req_cn_server,
+            ca_keysize=self.ca_keysize,
+            dh_keysize=self.dh_keysize,
+            working_dir=self.working_dir,
+        )
+        checks = [
+            ("init-pki", ersa.validate_pki),
+            ("build-ca", ersa.validate_ca),
+            ("gen-crl", ersa.validate_crl),
+            ("gen-req", ersa.validate_req),
+            ("sign-req", ersa.validate_sign),
+            ("gen-dh", ersa.validate_dh),
+        ]
+
+        state: List[Dict[str, Dict[str, Any]]] = []
+        for step_name, exists in checks:
+            would_run = bool(self.force) or not exists()
+            if step_name == "build-ca" and would_run and not self.req_cn_ca:
+                state.append({step_name: {"failed": True, "changed": False,
+                                          "msg": "req_cn_ca is required to build a new CA"}})
+                return {
+                    "changed": False,
+                    "failed": True,
+                    "state": state,
+                    "msg": "EasyRSA step 'build-ca' failed: req_cn_ca is required to build a new CA",
+                }
+            state.append({step_name: {
+                "failed": False,
+                "changed": would_run,
+                "msg": f"check mode: {step_name} would run" if would_run else "check mode: already done",
+            }})
+
+        return {
+            "changed": any(next(iter(e.values()))["changed"] for e in state),
+            "failed": False,
+            "state": state,
+        }
+
+    def _run_steps(self, steps) -> Dict[str, Any]:
+        """Run the EasyRSA steps in order and stop at the first failed one."""
+        result_state: List[Dict[str, Dict[str, Any]]] = []
+
         for step_name, step_func in steps:
             self.module.log(msg=f"  - {step_name}")
             rc, changed, msg = step_func()
@@ -272,22 +351,11 @@ class EasyRsa:
             "state": result_state,
         }
 
+        if _failed:
+            step_name, step = next(iter(result_state[-1].items()))
+            result["msg"] = f"EasyRSA step '{step_name}' failed: {step.get('msg') or 'no details'}"
+
         return result
-
-    def list_files(self, startpath: str) -> None:
-        """
-        Log a recursive directory tree for debugging purposes.
-
-        Args:
-            startpath: Root directory that should be traversed and logged.
-        """
-        for root, dirs, files in os.walk(startpath):
-            level = root.replace(startpath, "").count(os.sep)
-            indent = " " * 4 * level
-            self.module.log(msg=f"{indent}{os.path.basename(root)}/")
-            subindent = " " * 4 * (level + 1)
-            for file_name in files:
-                self.module.log(msg=f"{subindent}{file_name}")
 
 
 def main() -> None:
@@ -295,25 +363,25 @@ def main() -> None:
     Create the Ansible module instance and execute the EasyRSA workflow.
     """
     args = dict(
-        pki_dir=dict(required=False, type="str"),
+        pki_dir=dict(required=False, type="path"),
         force=dict(required=False, default=False, type="bool"),
         req_cn_ca=dict(required=False, type="str"),
-        req_cn_server=dict(required=False, type="str"),
-        ca_keysize=dict(required=False, type="int"),
-        dh_keysize=dict(required=False, type="int"),
-        working_dir=dict(required=False, type="str"),
+        req_cn_server=dict(required=True, type="str"),
+        ca_keysize=dict(required=False, type="int", default=4096),
+        dh_keysize=dict(required=False, type="int", default=2048),
+        working_dir=dict(required=False, type="path"),
     )
 
     module = AnsibleModule(
         argument_spec=args,
-        supports_check_mode=False,
+        supports_check_mode=True,
     )
 
     easyrsa = EasyRsa(module)
     result = easyrsa.run()
 
     module.log(msg=f"= result: {result}")
-    module.exit_json(**result)
+    finish(module, result)
 
 
 if __name__ == "__main__":

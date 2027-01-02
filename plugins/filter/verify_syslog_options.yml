@@ -1,0 +1,31 @@
+---
+DOCUMENTATION:
+  name: verify_syslog_options
+  version_added: "2.0.0"
+  author:
+    - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
+  short_description: Adapt syslog-ng global options to the installed version.
+  description:
+    - From syslog-ng 4.1 on, C(stats_freq) is moved to C(stats.freq) (the old keyword is obsolete).
+    - Below 4.1 the C(stats) block is removed, because older versions do not know it.
+    - Works on a copy; the input is not changed.
+  positional: version
+  options:
+    _input:
+      description: Global syslog-ng options.
+      type: dict
+      required: true
+    version:
+      description: Installed syslog-ng version, for example C(4.8).
+      type: str
+      required: true
+
+EXAMPLES: |
+  - name: Options for the installed syslog-ng
+    ansible.builtin.set_fact:
+      syslog_options_final: "{{ syslog_options | bodsch.core.verify_syslog_options(syslog_version) }}"
+
+RETURN:
+  _value:
+    description: The adapted options.
+    type: dict

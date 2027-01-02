@@ -1,18 +1,15 @@
 ---
 
-requires_ansible: '>=2.12'
+requires_ansible: '>=2.17'
 
 platforms:
   - name: ArchLinux
   - name: Debian
     versions:
-      - bullseye
       - bookworm
       - trixie
   - name: Ubuntu
     versions:
-      # 20.04
-      - focal
       # 22.04
       - jammy
       # 24.04

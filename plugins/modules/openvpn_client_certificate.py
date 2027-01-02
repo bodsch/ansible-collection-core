@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python
 # -*- coding: utf-8 -*-
 
 # (c) 2024-2026, Bodo Schulz <bodo@boone-schulz.de>
@@ -28,7 +28,7 @@ from ansible_collections.bodsch.core.plugins.module_utils.checksum import Checks
 from ansible_collections.bodsch.core.plugins.module_utils.directory import (
     create_directory,
 )
-from ansible_collections.bodsch.core.plugins.module_utils.module_results import results
+from ansible_collections.bodsch.core.plugins.module_utils.module_results import finish, results
 
 # ---------------------------------------------------------------------------------------
 
@@ -36,7 +36,7 @@ DOCUMENTATION = r"""
 ---
 module: openvpn_client_certificate
 short_description: Manage OpenVPN client certificates using EasyRSA.
-version_added: "1.1.3"
+version_added: "2.0.0"
 author:
   - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
 
@@ -54,7 +54,15 @@ requirements:
 
 attributes:
   check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
     support: none
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: posix
 
 notes:
   - This module does not support check mode.
@@ -70,97 +78,18 @@ options:
       - List of OpenVPN client definitions.
       - Each client entry controls whether a certificate should be present or
         absent.
-    required: true
+      - The module reads two keys of each entry. C(name) (required) is the
+        EasyRSA certificate common name. C(state) is C(present) (default,
+        create the certificate) or C(absent) (revoke it).
+      - All other keys are ignored, so the client definitions of the
+        C(bodsch.core.openvpn) role (C(roadrunner), C(static_ip), C(tls_auth), ...)
+        can be passed unchanged.
+      - C(name) must not contain C(/) and must not be C(.) or C(..).
+      - An entry without a valid C(name) or with another C(state) is reported as failed
+        in RV(state); the other entries are still processed.
     type: list
     elements: dict
-    suboptions:
-      name:
-        description:
-          - Name of the OpenVPN client.
-          - This value is used as the EasyRSA certificate common name.
-        required: true
-        type: str
-      state:
-        description:
-          - Desired state of the client certificate.
-        required: false
-        default: present
-        choices:
-          - present
-          - absent
-        type: str
-      roadrunner:
-        description:
-          - Optional role-specific flag.
-          - The module does not interpret this value directly.
-        required: false
-        type: bool
-      static_ip:
-        description:
-          - Optional static IP address for the client.
-          - The module does not interpret this value directly.
-        required: false
-        type: str
-      remote:
-        description:
-          - Optional remote hostname or address for the client.
-          - The module does not interpret this value directly.
-        required: false
-        type: str
-      port:
-        description:
-          - Optional OpenVPN port for the client.
-          - The module does not interpret this value directly.
-        required: false
-        type: int
-      proto:
-        description:
-          - Optional OpenVPN protocol for the client.
-          - The module does not interpret this value directly.
-        required: false
-        type: str
-      device:
-        description:
-          - Optional OpenVPN device name.
-          - The module does not interpret this value directly.
-        required: false
-        type: str
-      ping:
-        description:
-          - Optional ping interval.
-          - The module does not interpret this value directly.
-        required: false
-        type: int
-      ping_restart:
-        description:
-          - Optional ping restart interval.
-          - The module does not interpret this value directly.
-        required: false
-        type: int
-      cert:
-        description:
-          - Optional certificate filename hint.
-          - The module does not interpret this value directly.
-        required: false
-        type: str
-      key:
-        description:
-          - Optional private key filename hint.
-          - The module does not interpret this value directly.
-        required: false
-        type: str
-      tls_auth:
-        description:
-          - Optional TLS authentication settings.
-          - The module does not interpret this value directly.
-        required: false
-        type: dict
-        suboptions:
-          enabled:
-            description:
-              - Whether TLS authentication is enabled.
-            required: false
-            type: bool
+    required: true
 
   force:
     description:
@@ -176,7 +105,7 @@ options:
       - EasyRSA working directory.
       - All EasyRSA commands are executed from this directory.
     required: false
-    type: str
+    type: path
 """
 
 EXAMPLES = r"""
@@ -244,6 +173,12 @@ failed:
   returned: always
   sample: false
 
+msg:
+  description:
+    - Summary naming the failed clients.
+  type: str
+  returned: when a client operation failed
+  sample: "Client certificate operation failed for: old_client. See state for details."
 state:
   description:
     - List of per-client result objects.
@@ -354,6 +289,20 @@ class OpenVPNClientCertificate:
                     )
                     continue
 
+                # The name becomes part of PKI and cache paths (the cache directory is
+                # removed with rmtree): no path separators or relative components.
+                if username in {".", ".."} or "/" in username or "\x00" in username:
+                    result_state.append(
+                        {
+                            username: {
+                                "failed": True,
+                                "changed": False,
+                                "message": f"invalid client name '{username}': no '/', '.' or '..'.",
+                            }
+                        }
+                    )
+                    continue
+
                 if state not in {"present", "absent"}:
                     result_state.append(
                         {
@@ -377,11 +326,16 @@ class OpenVPNClientCertificate:
             self.module, result_state
         )
 
-        return {
+        result: Dict[str, Any] = {
             "changed": _changed,
             "failed": _failed,
             "state": result_state,
         }
+        if _failed:
+            # Without msg Ansible only reports "Module failed: Unknown error."
+            failed_names = [name for entry in result_state for name, res in entry.items() if res.get("failed")]
+            result["msg"] = f"Client certificate operation failed for: {', '.join(failed_names)}. See state for details."
+        return result
 
     def create_vpn_user(self, username: str) -> Dict[str, Any]:
         """
@@ -783,9 +737,9 @@ def main() -> None:
     aggregated result.
     """
     args = dict(
-        clients=dict(required=True, type="list"),
+        clients=dict(required=True, type="list", elements="dict"),
         force=dict(required=False, default=False, type="bool"),
-        working_dir=dict(required=False, type="str"),
+        working_dir=dict(required=False, type="path"),
     )
 
     module = AnsibleModule(
@@ -797,7 +751,7 @@ def main() -> None:
     result = module_wrapper.run()
 
     module.log(msg=f"= result: {result}")
-    module.exit_json(**result)
+    finish(module, result)
 
 
 if __name__ == "__main__":

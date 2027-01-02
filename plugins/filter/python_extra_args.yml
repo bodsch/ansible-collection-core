@@ -1,0 +1,44 @@
+---
+DOCUMENTATION:
+  name: python_extra_args
+  version_added: "1.0.0"
+  author:
+    - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
+  short_description: Build the extra_args string for ansible.builtin.pip.
+  description:
+    - Joins the input list and O(extra_args) in this order into one string; duplicates are
+      dropped (the first one wins).
+    - From Python 3.11 on, C(--break-system-packages) is appended unless O(break_system_packages=false).
+  positional: python_version, extra_args, break_system_packages
+  options:
+    _input:
+      description: Arguments; C(None) counts as an empty list.
+      type: list
+      elements: str
+      required: true
+    python_version:
+      description: Python version of the target with the keys C(major) and C(minor), usually C(ansible_facts.python.version).
+      type: dict
+      required: true
+    extra_args:
+      description: More arguments, appended after the input list.
+      type: list
+      elements: str
+    break_system_packages:
+      description: Append C(--break-system-packages) on Python 3.11 and newer.
+      type: bool
+      default: true
+  notes:
+    - Input or O(extra_args) that is not a list fails with an error.
+
+EXAMPLES: |
+  - name: Install Python packages
+    ansible.builtin.pip:
+      name: "{{ my_pip_packages }}"
+      extra_args: "{{ ['--no-cache-dir'] | bodsch.core.python_extra_args(python_version=ansible_facts.python.version) }}"
+
+RETURN:
+  _value:
+    description: Space separated arguments.
+    type: str
+    sample: --no-cache-dir --break-system-packages

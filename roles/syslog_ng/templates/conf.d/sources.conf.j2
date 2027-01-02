@@ -8,9 +8,8 @@ source {{ id }} {
   {% for dic in syslog_sources.get(id, []) %}
     {% if dic.comment is defined %}
   # {{ dic.comment }}
-      {% set _ = dic.pop('comment') %}
     {% endif %}
-    {% for k, v in dic.items() %}
+    {% for k, v in dic.items() if k != "comment" %}
       {% if k == "file" %}
   {{ k | replace('_', '-') }}({{ '"%s"' | format(v) if v else '' }});
       {% elif k in ["udp", "tcp", "network", "syslog"] %}

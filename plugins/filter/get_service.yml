@@ -1,0 +1,35 @@
+---
+DOCUMENTATION:
+  name: get_service
+  version_added: "2.0.0"
+  author:
+    - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
+  short_description: Find a service name in the service facts.
+  description:
+    - Looks for the first key of the input that starts with O(search_for) (a regular expression
+      anchored at the start) and returns its C(name) without the C(.service) suffix.
+    - Returns C(None) when no key matches.
+  positional: search_for
+  options:
+    _input:
+      description: Services dictionary, usually C(ansible_facts.services) from M(ansible.builtin.service_facts).
+      type: dict
+      required: true
+    search_for:
+      description: Start of the service name, for example C(syslog-ng).
+      type: str
+      required: true
+
+EXAMPLES: |
+  - name: Gather service facts
+    ansible.builtin.service_facts:
+
+  - name: Name of the syslog-ng unit
+    ansible.builtin.set_fact:
+      syslog_service: "{{ ansible_facts.services | bodsch.core.get_service('syslog-ng') }}"
+
+RETURN:
+  _value:
+    description: Service name without C(.service), or C(None).
+    type: str
+    sample: syslog-ng@default

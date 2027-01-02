@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python
 # -*- coding: utf-8 -*-
 
 # (c) 2024-2026, Bodo Schulz <bodo@boone-schulz.de>
@@ -18,6 +18,7 @@ from __future__ import absolute_import, division, print_function
 import re
 
 from ansible.module_utils.basic import AnsibleModule
+from ansible_collections.bodsch.core.plugins.module_utils.module_results import finish
 
 # ---------------------------------------------------------------------------------------
 
@@ -25,19 +26,31 @@ DOCUMENTATION = r"""
 ---
 module: openvpn_version
 short_description: Read the installed OpenVPN version
-version_added: "1.1.3"
+version_added: "2.0.0"
 author:
   - Bodo Schulz (@bodsch) <me+ansible@bodsch.me>
 
 description:
   - Executes C(openvpn --version) on the target host.
-  - Parses the semantic version (C(X.Y.Z)) from the output.
+  - Parses the version (C(X.Y.Z), or C(X.Y_<suffix>) for pre-releases and git builds such as
+    C(2.7_rc2)) from the output.
   - Returns the full stdout and stdout_lines for troubleshooting.
 
 options: {}
 
+attributes:
+  check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
+    support: full
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: posix
 notes:
-  - Check mode is not supported.
+  - The module only reads the version and also runs in check mode.
   - The module fails if the C(openvpn) binary cannot be found on the target host.
 
 requirements:
@@ -61,7 +74,8 @@ EXAMPLES = r"""
 RETURN = r"""
 version:
   description:
-    - Parsed OpenVPN version (C(X.Y.Z)) if found, otherwise C(unknown).
+    - Parsed OpenVPN version (C(X.Y.Z), or e.g. C(2.7_rc2) for a pre-release) if found,
+      otherwise C(unknown).
   returned: always
   type: str
   sample: "2.6.8"
@@ -84,6 +98,11 @@ failed:
     - Indicates whether parsing the version failed.
   returned: always
   type: bool
+msg:
+  description:
+    - Reason why no version was found.
+  returned: when failed
+  type: str
 """
 
 # ---------------------------------------------------------------------------------------
@@ -137,7 +156,8 @@ class OpenVPN(object):
 
         if "OpenVPN" in out:
             pattern = re.compile(
-                r"OpenVPN (?P<version>[0-9]+\.[0-9]+\.[0-9]+).*", re.MULTILINE
+                # X.Y.Z releases, and pre-releases / git builds such as 2.7_rc2 or 2.6_git
+                r"OpenVPN (?P<version>[0-9]+\.[0-9]+(?:\.[0-9]+|_[0-9A-Za-z]+)).*", re.MULTILINE
             )
             found = re.search(pattern, out.rstrip())
 
@@ -150,9 +170,13 @@ class OpenVPN(object):
         _stdout = f"{out.rstrip()}"
         _stdout_lines = _stdout.split("\n")
 
-        return dict(
+        result = dict(
             stdout=_stdout, stdout_lines=_stdout_lines, failed=_failed, version=_version
         )
+        if _failed:
+            # Without msg Ansible only reports "Module failed: Unknown error."
+            result["msg"] = f"Could not find a version in the output of '{self._openvpn} --version'."
+        return result
 
     def _exec(self, commands):
         """
@@ -189,7 +213,7 @@ def main():
 
     module = AnsibleModule(
         argument_spec=args,
-        supports_check_mode=False,
+        supports_check_mode=True,
     )
 
     o = OpenVPN(module)
@@ -197,7 +221,7 @@ def main():
 
     module.log(msg="= result: {}".format(result))
 
-    module.exit_json(**result)
+    finish(module, result)
 
 
 # import module snippets

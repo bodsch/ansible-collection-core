@@ -1,3 +1,9 @@
+# -*- coding: utf-8 -*-
+
+# (c) 2025, Bodo Schulz <bodo@boone-schulz.de>
+# Apache-2.0 (see LICENSE or https://opensource.org/license/apache-2-0)
+# SPDX-License-Identifier: Apache-2.0
+
 from __future__ import absolute_import, division, print_function
 
 """
@@ -24,10 +30,10 @@ from ansible.utils.display import Display
 display = Display()
 
 DOCUMENTATION = """
-lookup: rbw
+name: rbw
 author:
   - Bodo 'bodsch' (@bodsch)
-version_added: "1.0.0"
+version_added: "2.8.0"
 short_description: Read secrets from Vaultwarden via the rbw CLI
 description:
   - This lookup plugin retrieves entries from Vaultwarden using the 'rbw' CLI client.
@@ -37,7 +43,10 @@ options:
   _terms:
     description:
       - The Vault entry to retrieve, specified by path, name, or UUID.
+      - With O(use_index=true) also a dict with C(name), C(folder) and C(user).
     required: true
+    type: list
+    elements: raw
   field:
     description:
       - Optional field within the entry to return (e.g., username, password).
@@ -72,7 +81,7 @@ EXAMPLES = """
 - name: Read a password using index
   debug:
     msg: "{{ lookup('bodsch.core.rbw',
-      {'name': 'expresszuschnitt.de', 'folder': '.immowelt.de', 'user': 'immo@boone-schulz.de'},
+      {'name': 'example.com', 'folder': 'web', 'user': 'admin@example.com'},
       field='password',
       use_index=True) }}"
 

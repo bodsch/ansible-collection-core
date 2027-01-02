@@ -1,0 +1,49 @@
+---
+argument_specs:
+  main:
+    short_description: Configure pacman.
+    description:
+      - Writes C(/etc/pacman.conf), the mirror lists and pacman hooks.
+    author:
+      - Bodo Schulz (@bodsch)
+    options:
+      pacman_config:
+        description:
+          - Settings of the C([options]) section of C(/etc/pacman.conf), merged recursively into
+            C(pacman_defaults_config).
+        type: dict
+        default: {}
+      pacman_options:
+        description:
+          - Additional C([options]) section; only C(no_extract) is used (one C(NoExtract) line per entry).
+        type: dict
+        default: {}
+      pacman_repositories:
+        description:
+          - Repository sections of C(/etc/pacman.conf), keyed by repository name.
+          - Each value accepts C(enabled), C(sig_level), C(server), C(include) and C(usage).
+        type: dict
+        default: {}
+      pacman_mirrors:
+        description:
+          - Content of C(/etc/pacman.d/mirrorlist) (only written when not empty).
+          - Each key is a comment line, followed by one C(Server) line per entry of C(servers);
+            with C(enabled=false) these lines are commented out.
+        type: dict
+        default: {}
+      pacman_custom_mirrors:
+        description:
+          - Additional mirror lists, primary useable for Artix.
+          - C(file) is the path of the list, the other keys are written like O(pacman_mirrors).
+        type: list
+        elements: dict
+        default: []
+      pacman_hooks:
+        description:
+          - One file C(/etc/pacman.d/hooks/<name>.hook) per entry.
+          - Every key besides C(name) and C(state) becomes a section (C(trigger), C(action)).
+          - Entries with C(state=absent) are skipped; an existing hook file is not removed.
+        type: list
+        elements: dict
+        default: []
+...

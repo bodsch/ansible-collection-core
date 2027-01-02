@@ -1,5 +1,3 @@
-#!/usr/bin/python3
-
 # (c) 2020-2023, Bodo Schulz <bodo@boone-schulz.de>
 # Apache-2.0 (see LICENSE or https://opensource.org/license/apache-2-0)
 # SPDX-License-Identifier: Apache-2.0
@@ -19,7 +17,7 @@ class FilterModule:
             "linked_version": self.linked_version,
         }
 
-    def linked_version(self, data: dict, install_path: str, version: str):
+    def linked_version(self, data: dict, install_path: str, version: str | None = None):
         """
         check for linked version in `install_path`
 

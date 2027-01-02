@@ -1,0 +1,38 @@
+---
+DOCUMENTATION:
+  name: remove_empty_values
+  version_added: "2.6.0"
+  author:
+    - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
+  short_description: Remove empty values from nested dictionaries and lists.
+  description:
+    - Walks recursively through dictionaries and lists and drops every value that is C(None),
+      an empty string, an empty dictionary or an empty list.
+    - Booleans (including C(false)) and the number C(0) are kept.
+    - Values that become empty only after their own empty items were removed are kept
+      (an empty list or dictionary is checked before its content is cleaned).
+    - Any other type is returned unchanged.
+  options:
+    _input:
+      description: Data to clean, usually a dictionary or a list.
+      type: raw
+      required: true
+
+EXAMPLES: |
+  - name: Drop unset settings before rendering a config file
+    ansible.builtin.set_fact:
+      app_config: "{{ app_config_raw | bodsch.core.remove_empty_values }}"
+    vars:
+      app_config_raw:
+        name: web
+        port: 0
+        tls: false
+        comment: ""
+        aliases: []
+        options: {}
+    # app_config == {"name": "web", "port": 0, "tls": false}
+
+RETURN:
+  _value:
+    description: The input without empty values.
+    type: raw

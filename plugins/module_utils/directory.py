@@ -1,4 +1,3 @@
-#!/usr/bin/python3
 # -*- coding: utf-8 -*-
 
 # (c) 2020-2023, Bodo Schulz <bodo@boone-schulz.de>
@@ -12,47 +11,74 @@ import pwd
 from ansible_collections.bodsch.core.plugins.module_utils.lists import find_in_list
 
 
-def create_directory(directory, owner=None, group=None, mode=None):
-    """ """
+def _to_mode(mode):
+    """
+    Convert a mode given as octal string (``"0750"``, ``"750"``) or as int written
+    with octal digits (``750``) into the number for os.chmod.
+
+    Raises:
+        ValueError: the value is no octal mode.
+    """
+    if isinstance(mode, bool):
+        raise ValueError(f"invalid mode {mode!r}")
+    return int(str(mode), base=8)
+
+
+def _to_uid(owner):
+    """uid for a user name or a numeric uid (int or string)."""
     try:
-        os.makedirs(directory, exist_ok=True)
-    except FileExistsError:
-        pass
+        return pwd.getpwnam(str(owner)).pw_uid
+    except KeyError:
+        return int(owner)
+
+
+def _to_gid(group):
+    """gid for a group name or a numeric gid (int or string)."""
+    try:
+        return grp.getgrnam(str(group)).gr_gid
+    except KeyError:
+        return int(group)
+
+
+def create_directory(directory, owner=None, group=None, mode=None):
+    """
+    Create ``directory`` with its parents and set mode and ownership.
+
+    Args:
+        directory: path to create; an existing directory is fine.
+        owner: user name or uid; None keeps the owner.
+        group: group name or gid; None keeps the group.
+        mode: octal mode as string (``"0750"``) or int (``750``); None keeps it.
+
+    Returns:
+        bool: True when the directory exists afterwards.
+    """
+    os.makedirs(directory, exist_ok=True)
 
     if mode is not None:
-        os.chmod(directory, int(mode, base=8))
+        os.chmod(directory, _to_mode(mode))
 
-    if owner is not None:
-        try:
-            owner = pwd.getpwnam(owner).pw_uid
-        except KeyError:
-            owner = int(owner)
-            pass
-    else:
-        owner = 0
+    if owner is not None or group is not None:
+        uid = _to_uid(owner) if owner is not None else -1
+        gid = _to_gid(group) if group is not None else -1
+        os.chown(directory, uid, gid)
 
-    if group is not None:
-        try:
-            group = grp.getgrnam(group).gr_gid
-        except KeyError:
-            group = int(group)
-            pass
-    else:
-        group = 0
-
-    if os.path.isdir(directory) and owner and group:
-        os.chown(directory, int(owner), int(group))
-
-    if os.path.isdir(directory):
-        return True
-    else:
-        return False
+    return os.path.isdir(directory)
 
 
 def create_directory_tree(directory_tree, current_state):
-    """ """
+    """
+    Create the ``source`` directories of a mount list and apply ``source_handling``.
+
+    Args:
+        directory_tree: list of dicts with ``source`` and an optional
+            ``source_handling`` dict (``create``, ``owner``, ``group``, ``mode``).
+            ``create: false`` skips creating the directory.
+        current_state: list of ``{source: {"owner": uid, "group": gid}}`` dicts;
+            when only owner or group is forced, the other one is taken from here
+            (0 when unknown).
+    """
     for entry in directory_tree:
-        """ """
         source = entry.get("source")
         source_handling = entry.get("source_handling", {})
         force_create = source_handling.get("create", None)
@@ -65,52 +91,28 @@ def create_directory_tree(directory_tree, current_state):
         current_owner = curr[source].get("owner")
         current_group = curr[source].get("group")
 
-        # create directory
-        if force_create is not None and not force_create:
-            pass
-        else:
-            try:
-                os.makedirs(source, exist_ok=True)
-            except FileExistsError:
-                pass
+        if force_create is None or force_create:
+            os.makedirs(source, exist_ok=True)
 
-        # change mode
         if os.path.isdir(source) and force_mode is not None:
-            if isinstance(force_mode, int):
-                mode = int(str(force_mode), base=8)
-            if isinstance(force_mode, str):
-                mode = int(force_mode, base=8)
+            os.chmod(source, _to_mode(force_mode))
 
-            os.chmod(source, mode)
+        if (force_owner is not None or force_group is not None) and os.path.isdir(source):
+            if force_owner is not None:
+                uid = _to_uid(force_owner)
+            elif current_owner is not None:
+                uid = current_owner
+            else:
+                uid = 0
 
-        # change ownership
-        if force_owner is not None or force_group is not None:
-            """ """
-            if os.path.isdir(source):
-                """ """
-                if force_owner is not None:
-                    try:
-                        force_owner = pwd.getpwnam(str(force_owner)).pw_uid
-                    except KeyError:
-                        force_owner = int(force_owner)
-                        pass
-                elif current_owner is not None:
-                    force_owner = current_owner
-                else:
-                    force_owner = 0
+            if force_group is not None:
+                gid = _to_gid(force_group)
+            elif current_group is not None:
+                gid = current_group
+            else:
+                gid = 0
 
-                if force_group is not None:
-                    try:
-                        force_group = grp.getgrnam(str(force_group)).gr_gid
-                    except KeyError:
-                        force_group = int(force_group)
-                        pass
-                elif current_group is not None:
-                    force_group = current_group
-                else:
-                    force_group = 0
-
-                os.chown(source, int(force_owner), int(force_group))
+            os.chown(source, int(uid), int(gid))
 
 
 def permstr_to_octal(modestr, umask):
@@ -128,7 +130,10 @@ def permstr_to_octal(modestr, umask):
 
 
 def current_state(directory):
-    """ """
+    """
+    Return (uid, gid, mode) of ``directory``; mode as 4-digit octal string (``"0755"``).
+    All three are None when the directory does not exist.
+    """
     current_owner = None
     current_group = None
     current_mode = None
@@ -153,69 +158,44 @@ def current_state(directory):
     return current_owner, current_group, current_mode
 
 
-def fix_ownership(directory, force_owner=None, force_group=None, force_mode=False):
-    """ """
+def fix_ownership(directory, force_owner=None, force_group=None, force_mode=None):
+    """
+    Set mode and ownership of an existing directory.
+
+    Args:
+        directory: the directory; nothing happens when it does not exist.
+        force_owner: user name or uid; None keeps the owner.
+        force_group: group name or gid; None keeps the group.
+        force_mode: octal mode as string (``"0750"``) or int (``750``); None keeps it.
+
+    Returns:
+        tuple: (changed, error_msg). error_msg is None, or the reason why the mode
+        was not applied (invalid mode); ownership is still applied in that case.
+    """
     changed = False
     error_msg = None
 
-    if os.path.isdir(directory):
-        current_owner, current_group, current_mode = current_state(directory)
+    if not os.path.isdir(directory):
+        return changed, error_msg
 
-        # change mode
-        if force_mode is not None and force_mode != current_mode:
-            try:
-                if isinstance(force_mode, int):
-                    mode = int(str(force_mode), base=8)
-            except Exception as e:
-                error_msg = f" - ERROR '{e}'"
-                print(error_msg)
+    current_owner, current_group, current_mode = current_state(directory)
 
-            try:
-                if isinstance(force_mode, str):
-                    mode = int(force_mode, base=8)
-            except Exception as e:
-                error_msg = f" - ERROR '{e}'"
-                print(error_msg)
+    if force_mode is not None:
+        try:
+            mode = _to_mode(force_mode)
+        except ValueError:
+            error_msg = f"invalid mode '{force_mode}' for {directory}"
+        else:
+            if current_mode is None or int(current_mode, base=8) != mode:
+                os.chmod(directory, mode)
 
-            os.chmod(directory, mode)
+    if force_owner is not None or force_group is not None:
+        uid = _to_uid(force_owner) if force_owner is not None else -1
+        gid = _to_gid(force_group) if force_group is not None else -1
+        if (uid != -1 and uid != current_owner) or (gid != -1 and gid != current_group):
+            os.chown(directory, uid, gid)
 
-        # change ownership
-        if (
-            force_owner is not None
-            or force_group is not None
-            and (force_owner != current_owner or force_group != current_group)
-        ):
-            if force_owner is not None:
-                try:
-                    force_owner = pwd.getpwnam(str(force_owner)).pw_uid
-                except KeyError:
-                    force_owner = int(force_owner)
-                    pass
-            elif current_owner is not None:
-                force_owner = current_owner
-            else:
-                force_owner = 0
-
-            if force_group is not None:
-                try:
-                    force_group = grp.getgrnam(str(force_group)).gr_gid
-                except KeyError:
-                    force_group = int(force_group)
-                    pass
-            elif current_group is not None:
-                force_group = current_group
-            else:
-                force_group = 0
-
-            os.chown(directory, int(force_owner), int(force_group))
-
-        _owner, _group, _mode = current_state(directory)
-
-        if (
-            (current_owner != _owner)
-            or (current_group != _group)
-            or (current_mode != _mode)
-        ):
-            changed = True
+    if current_state(directory) != (current_owner, current_group, current_mode):
+        changed = True
 
     return changed, error_msg

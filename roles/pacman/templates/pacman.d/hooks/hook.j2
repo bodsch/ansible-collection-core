@@ -1,11 +1,7 @@
 #jinja2: trim_blocks: True, lstrip_blocks: True
 # {{ ansible_managed }}
 
-{% set _ = item.pop('name') %}
-{% if item.get('state') %}
-{% set _ = item.pop('state') %}
-{% endif %}
-{% for key, values in item.items() %}
+{% for key, values in item.items() if key not in ["name", "state"] %}
 [{{ key | title }}]
   {% for k, v in values.items() %}
     {% if v | bodsch.core.type == 'list' %}

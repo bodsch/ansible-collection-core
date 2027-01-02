@@ -2,78 +2,43 @@
 
 ## modules
 
-### remove_ansible_backups
+All modules, filters and lookups are listed in the [collection README](../README.md#included-content).
+Their full documentation (options, examples, return values) is shown by `ansible-doc`:
 
-```shell
+```bash
 ansible-doc --type module bodsch.core.remove_ansible_backups
-> BODSCH.CORE.REMOVE_ANSIBLE_BACKUPS    (./collections/ansible_collections/bodsch/core/plugins/modules/remove_ansible_backups.py)
-
-        Remove older backup files created by ansible
-```
-
-### package_version
-
-```shell
-ansible-doc --type module bodsch.core.package_version
-> BODSCH.CORE.PACKAGE_VERSION    (./collections/ansible_collections/bodsch/core/plugins/modules/package_version.py)
-
-        Attempts to determine the version of a package to be installed or already installed. Supports apt, pacman, dnf (or yum) as
-        package manager.
-```
-
-### aur
-
-```shell
-ansible-doc --type module bodsch.core.aur
-> BODSCH.CORE.AUR    (./collections/ansible_collections/bodsch/core/plugins/modules/aur.py)
-
-        This modules manages packages for ArchLinux on a target with aur (like [ansible.builtin.yum], [ansible.builtin.apt], ...).
-```
-
-### journalctl
-
-```shell
-> BODSCH.CORE.JOURNALCTL    (./collections/ansible_collections/bodsch/core/plugins/modules/journalctl.py)
-
-        Query the systemd journal with a very limited number of possible parameters. In certain cases there are errors that are not
-        clearly traceable but are logged in the journal. This module is intended to be a tool for error analysis.
-```
-
-### facts
-
-```shell
-
-> BODSCH.CORE.FACTS    (./collections/ansible_collections/bodsch/core/plugins/modules/facts.py)
-
-        Write Ansible Facts
+ansible-doc --type lookup bodsch.core.file_glob
 ```
 
 ## module_utils
+
+Shared Python code for modules, also used by other `bodsch.*` collections.
 
 ### `checksum`
 
 ```python
 from ansible_collections.bodsch.core.plugins.module_utils.checksum import Checksum
 
-c = Checksum()
+c = Checksum(module)
 
-print(c.checksum("fooo"))
-print(c.checksum_from_file("/etc/fstab"))
+print(c.checksum("fooo"))                       # sha256 hex digest of a string, dict or list
+print(c.checksum_from_file("/etc/fstab"))      # None if the file does not exist
 
-# ???
-c.compare("aaa", "bbb")
-c.save("test-check", "aaa")
-c.load("test-check")
+# compare data with the checksum stored in a file
+changed, new_checksum, old_checksum = c.validate("/var/cache/app/config.checksum", data)
+changed, new_checksum, old_checksum = c.validate_from_file("/var/cache/app/config.checksum", "/etc/app.conf")
+c.write_checksum("/var/cache/app/config.checksum", new_checksum)
 ```
 
 ### `file`
 
 ```python
-from ansible_collections.bodsch.core.plugins.module_utils.file import remove_file, create_link
+from ansible_collections.bodsch.core.plugins.module_utils.file import remove_file, create_link, chmod
 ```
 
 - `create_link(source, destination, force=False)`
 - `remove_file(file_name)`
+- `chmod(file_name, mode)`
 
 ### `directory`
 
@@ -81,11 +46,24 @@ from ansible_collections.bodsch.core.plugins.module_utils.file import remove_fil
 from ansible_collections.bodsch.core.plugins.module_utils.directory import create_directory
 ```
 
-- `create_directory(directory)`
+- `create_directory(directory, owner=None, group=None, mode=None)`
+- `create_directory_tree(directory_tree, current_state)`
 - `permstr_to_octal(modestr, umask)`
 - `current_state(directory)`
 - `fix_ownership(directory, force_owner=None, force_group=None, force_mode=False)`
 
+### `atomic_file`
+
+```python
+from ansible_collections.bodsch.core.plugins.module_utils.atomic_file import AtomicFileWriter
+
+with AtomicFileWriter(destination="/etc/app.conf", mode="w", encoding="utf-8") as fh:
+    fh.write(data)
+```
+
+The data goes to a temporary file in the same directory, which then replaces the destination.
+An existing file keeps its mode; a new one gets 0666 minus umask. On an error the destination
+is left untouched and the temporary file is removed.
 
 ### `cache`
 
@@ -97,9 +75,45 @@ from ansible_collections.bodsch.core.plugins.module_utils.cache.cache_valid impo
 
 ### `template`
 
+```python
+from ansible_collections.bodsch.core.plugins.module_utils.template.template import write_template
+```
+
+- `write_template(file_name, template, data)`: renders the Jinja2 string `template` with
+  `item=data` into `file_name`. Raises `RuntimeError` (and writes nothing) if `jinja2` is not
+  installed on the managed node.
+
+### `dns_lookup`
+
+```python
+from ansible_collections.bodsch.core.plugins.module_utils.dns_lookup import dns_lookup
+```
+
+- `dns_lookup(dns_name, timeout=3, dns_resolvers=None)`: A and AAAA records; without
+  `dns_resolvers` the system resolvers are used. Needs `dnspython`.
+
+### `crypto_utils`
+
+Certificate and CRL helpers modelled on `community.crypto` (`get_crl_info`,
+`get_relative_time_option`, `CertificateInfoRetrieval`). Needs `cryptography`.
+
 ## lookup
 
 ### `file_glob`
+
+```yaml
+- name: Display paths of all .tpl files
+  ansible.builtin.debug:
+    msg: "{{ lookup('bodsch.core.file_glob', '.tpl') }}"
+```
+
+### `rbw`
+
+```yaml
+- name: Read a password from Vaultwarden by UUID
+  ansible.builtin.debug:
+    msg: "{{ lookup('bodsch.core.rbw', '0123-uuid-4567', field='password') }}"
+```
 
 ## filter
 
@@ -107,6 +121,7 @@ from ansible_collections.bodsch.core.plugins.module_utils.cache.cache_valid impo
 
 - `type()`
 - `config_bool(data, true_as="yes", false_as="no")`
+- `string_to_list()`
 
 ### `verify`
 
@@ -115,17 +130,18 @@ from ansible_collections.bodsch.core.plugins.module_utils.cache.cache_valid impo
 
 ### `dns`
 
-- `dns_lookup(timeout=3, extern_resolver=[])`
+- `dns_lookup(timeout=3, dns_resolvers=None)`: A and AAAA records; without `dns_resolvers` the system resolvers are used, e.g. `'host.example.org' | bodsch.core.dns_lookup(dns_resolvers=['192.0.2.53'])`
 
 ### `python`
 
-- `python_extra_args(python_version=ansible_python.version, extra_args=[], break_system_packages=True)`
+- `python_extra_args(python_version=ansible_python.version, extra_args=[], break_system_packages=True)`, e.g. `my_pip_args | default([]) | bodsch.core.python_extra_args(python_version=ansible_python.version)`. The piped list and `extra_args` are joined in this order, duplicates removed.
 
 ### `union_by`
 
-- `union(docker_defaults_python_packages, union_by='name')`
+- `union_by(defaults, union_by='name')`, e.g. `docker_python_packages | bodsch.core.union_by(docker_defaults_python_packages, union_by='name')`
+- Both arguments are lists of dicts. The defaults keep their order; an entry with the same `union_by` value replaces the default completely; other entries are appended.
 
-### - `parse_checksum`
+### `parse_checksum`
 
 - `parse_checksum('nginx-prometheus-exporter', ansible_facts.system, system_architecture)`
 
@@ -159,4 +175,4 @@ Here is an example directory of the majority of plugins currently supported by A
     └── vars
 ```
 
-A full list of plugin types can be found at [Working With Plugins](https://docs.ansible.com/ansible-core/2.14/plugins/plugins.html).
+A full list of plugin types can be found at [Working With Plugins](https://docs.ansible.com/ansible-core/devel/plugins/plugins.html).

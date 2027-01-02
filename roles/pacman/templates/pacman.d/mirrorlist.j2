@@ -4,8 +4,7 @@
 ## repository mirrorlist
 
 {% if item | default([]) | count > 0 %}
-  {% set _ = item.pop('file') %}
-  {% set pacman_mirrors = item %}
+  {% set pacman_mirrors = item | dict2items | rejectattr('key', 'equalto', 'file') | items2dict %}
 {% endif %}
 
 {% if pacman_mirrors is defined %}

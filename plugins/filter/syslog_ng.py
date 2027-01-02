@@ -1,6 +1,7 @@
 # python 3 headers, required if submitting to Ansible
 from __future__ import annotations
 
+import copy
 import os
 import re
 
@@ -11,7 +12,7 @@ display = Display()
 
 
 class FilterModule:
-    """ """
+    """syslog-ng configuration filters."""
 
     def filters(self):
         return {
@@ -22,7 +23,10 @@ class FilterModule:
         }
 
     def get_service(self, data, search_for):
-        """ """
+        """
+        Return the service name (without C(.service)) of the first key in O(data)
+        that starts with O(search_for), or None.
+        """
         display.vv(f"bodsch.core.get_service(self, {data}, {search_for})")
 
         name = None
@@ -67,11 +71,13 @@ class FilterModule:
         # display.v(f"= result {log_dirs}")
         return log_dirs
 
-    def validate_syslog_destination(self, data):
-        """ """
-
     def syslog_network_definition(self, data, conf_type="source"):
-        """ """
+        """
+        Render a network source/destination dict as syslog-ng option values.
+
+        Booleans become C((yes)) / C((no)), strings are quoted, lists are comma joined,
+        nested dicts are handled recursively; a plain string is returned unchanged.
+        """
         display.vv(f"bodsch.core.syslog_network_definition({data}, {conf_type})")
 
         def as_boolean(value):
@@ -85,26 +91,27 @@ class FilterModule:
 
         res = {}
         if isinstance(data, dict):
+            # 'ip' always comes first: in a destination it is the positional host argument.
+            if "ip" in data:
+                value = data["ip"]
+                res["ip"] = f"({value})" if conf_type == "source" else f'"{value}"'
 
             for key, value in data.items():
                 if key == "ip":
-                    if conf_type == "source":
-                        res = dict(ip=f"({value})")
-                    else:
-                        res = dict(ip=f'"{value}"')
-                else:
-                    if isinstance(value, bool):
-                        value = f"({as_boolean(value)})"
-                    elif isinstance(value, str):
-                        value = f"({as_string(value)})"
-                    elif isinstance(value, int):
-                        value = f"({value})"
-                    elif isinstance(value, list):
-                        value = f"({as_list(value)})"
-                    elif isinstance(value, dict):
-                        value = self.syslog_network_definition(value, conf_type)
+                    continue
 
-                    res.update({key: value})
+                if isinstance(value, bool):
+                    value = f"({as_boolean(value)})"
+                elif isinstance(value, str):
+                    value = f"({as_string(value)})"
+                elif isinstance(value, int):
+                    value = f"({value})"
+                elif isinstance(value, list):
+                    value = f"({as_list(value)})"
+                elif isinstance(value, dict):
+                    value = self.syslog_network_definition(value, conf_type)
+
+                res.update({key: value})
 
         if isinstance(data, str):
             res = data
@@ -113,8 +120,15 @@ class FilterModule:
         return res
 
     def verify_syslog_options(self, data, version):
-        """ """
+        """
+        Adapt global options to the syslog-ng version.
+
+        From 4.1 on C(stats_freq) moves to C(stats.freq); below 4.1 C(stats) is removed.
+        """
         display.vv(f"bodsch.core.verify_syslog_options({data}, {version})")
+
+        # work on a copy: syslog_options belongs to the caller
+        data = copy.deepcopy(data)
 
         if version_compare(str(version), "4.1", ">="):
             if data.get("stats_freq") is not None:

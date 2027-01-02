@@ -1,0 +1,37 @@
+---
+argument_specs:
+  main:
+    short_description: Manage bash aliases and functions for many users.
+    description:
+      - Writes alias and function files into the home directories of the users in
+        O(bash_alias_users) and sources them from their bashrc, using the module
+        M(bodsch.core.bash_aliases).
+      - O(bash_alias_common_aliases) and O(bash_alias_common_functions) are written for every
+        user, before the user's own entries.
+      - See the README of the role for all keys.
+    author:
+      - Bodo Schulz (@bodsch)
+    options:
+      bash_alias_common_aliases:
+        description:
+          - Aliases for every user.
+          - Each entry is a mapping with C(alias) and C(command) (both required) and an optional C(comment).
+        type: list
+        elements: dict
+        default: []
+      bash_alias_common_functions:
+        description:
+          - Functions for every user.
+          - Each entry is a mapping with C(name) and C(content) (both required) and an optional C(comment).
+        type: list
+        elements: dict
+        default: []
+      bash_alias_users:
+        description:
+          - Users to manage.
+          - Each entry needs C(name) and accepts C(aliases), C(functions), C(aliases_filename),
+            C(functions_filename) and C(bashrc_filename) (see the README).
+        type: list
+        elements: dict
+        default: []
+...

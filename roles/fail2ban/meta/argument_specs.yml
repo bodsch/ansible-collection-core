@@ -1,0 +1,50 @@
+---
+argument_specs:
+  main:
+    short_description: Install and configure fail2ban.
+    description:
+      - Installs fail2ban and writes C(fail2ban.conf), C(jail.conf), C(jail.local), the path
+        definitions and own filters and actions.
+      - O(fail2ban_conf) and O(fail2ban_jail) are merged recursively into the role defaults;
+        O(fail2ban_jails), O(fail2ban_filters) and O(fail2ban_actions) are merged with the role
+        defaults by C(name) (see the README).
+    author:
+      - Bodo Schulz (@bodsch)
+    options:
+      fail2ban_ignoreips:
+        description: Written to C(ignoreip) in C(jail.conf); IP addresses, CIDR masks or DNS hosts.
+        type: list
+        elements: str
+      fail2ban_conf:
+        description: Settings of C(/etc/fail2ban/fail2ban.conf) below C(default) (see the README).
+        type: dict
+        default: {}
+      fail2ban_jail:
+        description:
+          - C([DEFAULT]) section of C(/etc/fail2ban/jail.conf), with the keys C(default), C(actions)
+            and C(includes) (see the README).
+        type: dict
+        default: {}
+      fail2ban_path_definitions:
+        description:
+          - One file C(/etc/fail2ban/paths-<key>.conf) per key, with one section per sub key
+            (C(includes) to C([INCLUDES]), C(defaults) to C([DEFAULTS])).
+        type: dict
+      fail2ban_jails:
+        description:
+          - One section per jail in C(/etc/fail2ban/jail.local); C(name) is required.
+          - C(enabled) defaults to C(fail2ban_jail.default.jails_enabled); every other key is written as it is.
+        type: list
+        elements: dict
+        default: []
+      fail2ban_actions:
+        description: Own actions, one file C(/etc/fail2ban/action.d/<name>.conf) per entry; C(name) is required.
+        type: list
+        elements: dict
+        default: []
+      fail2ban_filters:
+        description: Own filters, one file C(/etc/fail2ban/filter.d/<name>.conf) per entry; C(name) is required.
+        type: list
+        elements: dict
+        default: []
+...

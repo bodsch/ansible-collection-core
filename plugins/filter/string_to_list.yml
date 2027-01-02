@@ -1,0 +1,29 @@
+---
+DOCUMENTATION:
+  name: string_to_list
+  version_added: "1.0.0"
+  author:
+    - "Bodo Schulz (@bodsch) <me+ansible@bodsch.me>"
+  short_description: Wrap a single value in a list.
+  description:
+    - A string is returned as a one-item list, an integer as a one-item list with its string form.
+    - A list is returned unchanged; any other value returns an empty list, also a boolean
+      (before 2.15.0 C(true) became C(["True"])).
+  options:
+    _input:
+      description: String, integer or list.
+      type: raw
+      required: true
+
+EXAMPLES: |
+  - name: Accept one address or several
+    ansible.builtin.set_fact:
+      listen: "{{ listen_address | bodsch.core.string_to_list }}"
+    vars:
+      listen_address: 127.0.0.1
+    # listen == ["127.0.0.1"]
+
+RETURN:
+  _value:
+    description: The input as a list.
+    type: list

@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python
 # -*- coding: utf-8 -*-
 
 # (c) 2023-2026, Bodo Schulz <bodo@boone-schulz.de>
@@ -28,6 +28,7 @@ from typing import (
 )
 
 from ansible.module_utils.basic import AnsibleModule
+from ansible_collections.bodsch.core.plugins.module_utils.module_results import finish
 from ansible.module_utils.urls import open_url
 
 __metaclass__ = type
@@ -84,15 +85,19 @@ options:
     type: list
     elements: str
     required: false
-    version_added: "2.2.4"
+    version_added: "2.2.0"
 
 notes:
   - This module does not support check mode.
+  - An installed VCS package (PKGBUILD with a C(pkgver()) function, e.g. C(*-git)) is not rebuilt
+    automatically; remove it first (or use an AUR helper) to update it.
   - The install path is intended to run as a non-root build user, for example via
     C(become_user).
   - The build user must have the required tooling available, including permission
     to build and install packages with C(makepkg).
-  - Package removal internally uses C(sudo pacman --remove --cascade --recursive --noconfirm).
+  - Package removal internally uses C(sudo pacman --remove --recursive --noconfirm). Dependencies
+    no longer needed are removed too, packages that depend on the removed one are not. If there
+    are any, the removal fails and pacman names them.
   - When C(repository) is used, the repository is cloned into C($HOME/<name>) of
     the effective remote user and updated using C(git pull).
   - The module compares installed and upstream versions to avoid unnecessary rebuilds.
@@ -106,7 +111,15 @@ requirements:
 
 attributes:
   check_mode:
+    description: Can run in check_mode and return changed status prediction without modifying target.
     support: none
+  diff_mode:
+    description: Will return details on what has changed (or possibly needs changing in check_mode), when in diff mode.
+    support: none
+  platform:
+    description: Target OS/families that can be operated against.
+    support: full
+    platforms: archlinux
 """
 
 EXAMPLES = r"""
@@ -188,7 +201,6 @@ class AnsibleModuleLike(Protocol):
         Returns:
             Absolute path to the executable, or None if not found and not required.
         """
-        ...
 
     def run_command(
         self, args: Sequence[str], check_rc: bool = True
@@ -203,7 +215,6 @@ class AnsibleModuleLike(Protocol):
         Returns:
             Tuple ``(rc, stdout, stderr)``.
         """
-        ...
 
     def log(self, msg: str = "", **kwargs: Any) -> None:
         """
@@ -213,10 +224,11 @@ class AnsibleModuleLike(Protocol):
             msg: Message text.
             **kwargs: Additional structured log fields (module dependent).
         """
-        ...
 
 
 _PACMAN_Q_RE = re.compile(r"^(?P<name>\S+)\s+(?P<ver>\S+)\s*$", re.MULTILINE)
+# "pkgver() {" marks a VCS package whose version is computed at build time.
+_PKGBUILD_PKGVER_FUNC_RE = re.compile(r"^\s*pkgver\s*\(\s*\)", re.MULTILINE)
 _PKGBUILD_PKGVER_RE = re.compile(r"^pkgver=(?P<version>.*)\s*$", re.MULTILINE)
 _PKGBUILD_EPOCH_RE = re.compile(r"^epoch=(?P<epoch>.*)\s*$", re.MULTILINE)
 _SRCINFO_PKGVER_RE = re.compile(r"^\s*pkgver\s*=\s*(?P<version>.*)\s*$", re.MULTILINE)
@@ -288,13 +300,14 @@ class Aur:
                 sudo_binary,
                 self.pacman_binary or "pacman",
                 "--remove",
-                "--cascade",
+                # no --cascade: packages depending on this one are not removed silently;
+                # pacman fails instead and names them.
                 "--recursive",
                 "--noconfirm",
                 self.name,
             ]
 
-            rc, _, err = self._exec(args)
+            rc, _out, err = self._exec(args)
 
             if rc == 0:
                 return dict(
@@ -360,7 +373,7 @@ class Aur:
             package,
         ]
 
-        rc, out, _ = self._exec(args, check=False)
+        rc, out, _err = self._exec(args, check=False)
 
         version_key: Optional[str] = None
         full_version: Optional[str] = None
@@ -456,30 +469,11 @@ class Aur:
                         False,
                     )
 
-                pkgver, pkgrel, epoch = self._read_upstream_metadata(build_dir)
-                upstream_version = self._make_version_key(pkgver=pkgver, epoch=epoch)
-                upstream_full_version = self._make_full_version(
-                    pkgver=pkgver, pkgrel=pkgrel, epoch=epoch
+                up_to_date = self._vcs_installed(build_dir) or self._already_installed(
+                    *self._read_upstream_metadata(build_dir)
                 )
-
-                # Prefer comparing full versions (epoch:pkgver-pkgrel). This ensures pkgrel-only
-                # bumps trigger a rebuild, matching pacman's notion of a distinct package version.
-                if self._installed_version_full and upstream_full_version:
-                    if self._installed_version_full == upstream_full_version:
-                        return (
-                            0,
-                            f"Version {self._installed_version_full} is already installed.",
-                            "",
-                            False,
-                        )
-                elif self._installed_version and upstream_version:
-                    if self._installed_version == upstream_version:
-                        return (
-                            0,
-                            f"Version {self._installed_version} is already installed.",
-                            "",
-                            False,
-                        )
+                if up_to_date:
+                    return (0, up_to_date, "", False)
 
                 rc, out, err = self.run_makepkg(build_dir)
         except Exception as exc:
@@ -511,49 +505,27 @@ class Aur:
 
         with self._pushd(base_dir):
             if not os.path.exists(repo_dir):
-                rc, out, _err = self.git_clone(repository=self.repository or "")
+                rc, out, err = self.git_clone(repository=self.repository or "")
                 if rc != 0:
-                    return (rc, out, "Unable to run 'git clone'.", False)
+                    return (rc, out, f"Unable to run 'git clone': {(err or out).strip()}", False)
 
         with self._pushd(repo_dir):
             if os.path.exists(".git"):
-                rc, out, _err = self.git_pull()
+                rc, out, err = self.git_pull()
                 if rc != 0:
-                    return (rc, out, "Unable to run 'git pull'.", False)
+                    return (rc, out, f"Unable to run 'git pull': {(err or out).strip()}", False)
 
         with self._pushd(repo_dir):
             pkgbuild_file = "PKGBUILD"
             if not os.path.exists(pkgbuild_file):
                 return (1, "", "Unable to find PKGBUILD.", False)
 
-            pkgver, pkgrel, epoch = self._read_upstream_metadata(os.getcwd())
-            upstream_version = self._make_version_key(pkgver=pkgver, epoch=epoch)
-            upstream_full_version = self._make_full_version(
-                pkgver=pkgver, pkgrel=pkgrel, epoch=epoch
+            up_to_date = self._vcs_installed(os.getcwd()) or self._already_installed(
+                *self._read_upstream_metadata(os.getcwd()),
+                installed_version=installed_version,
             )
-
-            # Prefer comparing full versions (epoch:pkgver-pkgrel). This ensures pkgrel-only bumps
-            # trigger a rebuild even if pkgver stayed constant.
-            if self._installed_version_full and upstream_full_version:
-                if self._installed_version_full == upstream_full_version:
-                    return (
-                        0,
-                        f"Version {self._installed_version_full} is already installed.",
-                        "",
-                        False,
-                    )
-            elif installed_version and upstream_version:
-                if installed_version == upstream_version:
-                    return (
-                        0,
-                        f"Version {installed_version} is already installed.",
-                        "",
-                        False,
-                    )
-
-            self.module.log(
-                msg=f"upstream version: {upstream_full_version or upstream_version}"
-            )
+            if up_to_date:
+                return (0, up_to_date, "", False)
 
             rc, out, err = self.run_makepkg(repo_dir)
 
@@ -688,7 +660,7 @@ class Aur:
         """
         self.module.log(f"Aur::_find_pkgbuild_dir(root_dir: {root_dir})")
 
-        for dirpath, _, filenames in os.walk(root_dir):
+        for dirpath, _dirnames, filenames in os.walk(root_dir):
             if "PKGBUILD" in filenames:
                 return dirpath
         return None
@@ -795,6 +767,65 @@ class Aur:
 
         return v
 
+    def _vcs_installed(self, build_dir: str) -> Optional[str]:
+        """
+        Treat an installed VCS package (PKGBUILD with a pkgver() function) as up to date.
+
+        pkgver() computes the real version at build time (e.g. from git describe); the
+        static pkgver in PKGBUILD/.SRCINFO is older and would never match the installed
+        version, so the package would be rebuilt on every run.
+
+        Returns:
+          The idempotency message if such a package is installed, otherwise None.
+        """
+        if not self._installed_version_full:
+            return None
+        try:
+            with open(os.path.join(build_dir, "PKGBUILD"), "r", encoding="utf-8") as fh:
+                pkgbuild = fh.read()
+        except OSError:
+            return None
+        if not _PKGBUILD_PKGVER_FUNC_RE.search(pkgbuild):
+            return None
+        return (
+            f"Version {self._installed_version_full} is installed "
+            "(VCS package with pkgver(): not rebuilt automatically)."
+        )
+
+    def _already_installed(
+        self,
+        pkgver: str,
+        pkgrel: str,
+        epoch: Optional[str],
+        installed_version: Optional[str] = None,
+    ) -> Optional[str]:
+        """
+        Compare the installed version with the upstream metadata.
+
+        Full versions (epoch:pkgver-pkgrel) are compared when upstream provides a pkgrel, so
+        pkgrel-only bumps trigger a rebuild. Without a parsable pkgrel only epoch:pkgver is
+        compared; the installed full version always carries a pkgrel and would never match.
+
+        Args:
+          pkgver, pkgrel, epoch: Upstream fields as returned by _read_upstream_metadata().
+          installed_version: Installed version key; defaults to the one read in run().
+
+        Returns:
+          The idempotency message if the upstream version is installed, otherwise None.
+        """
+        installed_key = installed_version or self._installed_version
+        upstream_key = self._make_version_key(pkgver=pkgver, epoch=epoch)
+        upstream_full = self._make_full_version(pkgver=pkgver, pkgrel=pkgrel, epoch=epoch)
+
+        self.module.log(msg=f"upstream version: {upstream_full or upstream_key}")
+
+        if self._installed_version_full and pkgrel.strip() and upstream_full:
+            if self._installed_version_full == upstream_full:
+                return f"Version {self._installed_version_full} is already installed."
+        elif installed_key and upstream_key and installed_key == upstream_key:
+            return f"Version {installed_key} is already installed."
+        return None
+
     def _make_version_key(self, pkgver: str, epoch: Optional[str]) -> str:
         """
         Build a comparable version key.
@@ -860,7 +891,7 @@ def main() -> None:
 
     module.log(msg=f"= result: {result}")
 
-    module.exit_json(**result)
+    finish(module, result)
 
 
 # import module snippets

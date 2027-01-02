@@ -19,12 +19,10 @@
   {% endif %}
   {{ value }}
 {% endmacro %}
-{% set _ = sshd_config.pop("Subsystem") %}
-{% set _ = sshd_config.pop("Match") %}
 
 Include /etc/ssh/sshd_config.d/*.conf
 
-{% for key, value in sshd_config.items() %}
+{% for key, value in sshd_config.items() if key not in ["Subsystem", "Match"] %}
 {# {{ key }}: {{ value }} - {{ value | bodsch.core.type }} #}
 {# # {{ value }} | {{ value | bodsch.core.type }} {{ value | string | length }} #}
   {% if key == "Port" %}

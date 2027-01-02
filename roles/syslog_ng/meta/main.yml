@@ -6,18 +6,21 @@ galaxy_info:
   description: Manage syslog-ng configuration
   license: Apache
 
-  min_ansible_version: "2.9"
+  min_ansible_version: "2.17"
+
   platforms:
     - name: ArchLinux
     - name: Debian
       versions:
+        # 12
         - bookworm
+        # 13
         - trixie
     - name: Ubuntu
       versions:
-        # 22.04 LTS (Jammy Jellyfish)
+        # 22.04
         - jammy
-        # 24.04 LTS (Noble Numbat)
+        # 24.04
         - noble
 
   galaxy_tags:
